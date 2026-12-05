@@ -1,18 +1,24 @@
 package sh.pcx.packmerger.bungee;
 
+import net.md_5.bungee.api.CommandSender;
+import net.md_5.bungee.api.chat.TextComponent;
 import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
 import net.md_5.bungee.api.event.ServerSwitchEvent;
+import net.md_5.bungee.api.plugin.Command;
 import net.md_5.bungee.api.plugin.Listener;
+import net.md_5.bungee.api.plugin.TabExecutor;
 import net.md_5.bungee.api.plugin.Plugin;
 import net.md_5.bungee.event.EventHandler;
 import sh.pcx.packmerger.common.PackInfo;
 import sh.pcx.packmerger.common.PackMessaging;
+import sh.pcx.packmerger.common.proxy.ProxyCommand;
 import sh.pcx.packmerger.common.proxy.ProxyCoordinator;
 import sh.pcx.packmerger.common.proxy.ProxySettings;
 
+import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -28,7 +34,8 @@ import java.util.concurrent.TimeUnit;
  * and PackMerger on the backends players connect to.</p>
  *
  * <p>Everything else (state persistence, signatures, replay protection, accept-from, the
- * handshake ACK) is the same {@link ProxyCoordinator} the Velocity plugin uses.</p>
+ * handshake ACK and {@code /pmproxy status|reload}) is the same {@link ProxyCoordinator}
+ * and {@link ProxyCommand} the Velocity plugin uses.</p>
  */
 public final class PackMergerBungee extends Plugin implements Listener {
 
@@ -50,6 +57,7 @@ public final class PackMergerBungee extends Plugin implements Listener {
         c.start();
         this.coordinator = c;
         getProxy().getPluginManager().registerListener(this, this);
+        getProxy().getPluginManager().registerCommand(this, new AdminCommand());
 
         String version = getDescription().getVersion();
         if (!settings.hasSecret()) {
@@ -143,5 +151,38 @@ public final class PackMergerBungee extends Plugin implements Listener {
         // distribution.proxy-handshake skips its own send of the same pack.
         byte[] ack = c.ackPayload(player.getUniqueId(), serverName, c.packFor(serverName));
         if (ack != null) server.sendData(PackMessaging.CHANNEL, ack);
+    }
+
+    /** {@code /pmproxy status|reload}. */
+    private final class AdminCommand extends Command implements TabExecutor {
+
+        AdminCommand() {
+            super(ProxyCommand.NAME, ProxyCommand.PERMISSION, ProxyCommand.ALIASES);
+        }
+
+        @Override
+        public void execute(CommandSender sender, String[] args) {
+            ProxyCoordinator c = coordinator;
+            if (c == null) return;
+            List<String> lines = ProxyCommand.run(args, c, getDataFolder().toPath(),
+                    w -> getLogger().warning("PackMerger proxy: " + w), new ProxyCommand.Actions() {
+                        @Override public List<String> status() {
+                            return c.statusLines(getDescription().getVersion());
+                        }
+
+                        @Override public void reofferToOnlinePlayers() {
+                            for (ProxiedPlayer player : getProxy().getPlayers()) {
+                                Server current = player.getServer();
+                                if (current != null) deliver(player, current);
+                            }
+                        }
+                    });
+            for (String line : lines) sender.sendMessage(new TextComponent(line));
+        }
+
+        @Override
+        public Iterable<String> onTabComplete(CommandSender sender, String[] args) {
+            return ProxyCommand.complete(args);
+        }
     }
 }

@@ -612,6 +612,14 @@ are ignored), keeps `distribution.enabled: true`, delays the join-time send to
 `Delivery` and `Proxy link` lines; a backend that never gets an acknowledgement logs
 once that the proxy plugin may be missing or older than 1.4.
 
+**Proxy commands.** `/pmproxy status` (alias `/packmergerproxy`) shows the mode, whether
+a secret is set, the pack the proxy offers and every backend's last published pack, and
+how many players were offered a pack this session. `/pmproxy reload` re-reads
+`config.properties` without a restart: remembered packs are kept, an edited `url=` takes
+over, and a changed pack is offered to online players when `resend-on-update=true`.
+Both need the `packmerger.proxy.admin` permission (the console always may). The command
+is not `/pm`, which stays the backend's.
+
 **BungeeCord specifics.** BungeeCord has no API to send resource packs, so the Bungee
 plugin can't send the pack itself. It asks PackMerger on the backend the player is on to
 send it, with a signed request (about a second after the player reaches the backend).
@@ -807,7 +815,7 @@ value is whatever the highest-priority `pack.mcmeta` says.
 
 - Players get two copies: the backends still send their own pack. Set `distribution.enabled: false` on the backends when the proxy distributes it, or turn on `distribution.proxy-handshake` on the backends.
 - `rejected a pack message ... the other side runs an older PackMerger (message protocol v2 ...)` (backend or proxy log): the proxy plugin and the backends run different releases. Update them together.
-- With the handshake on, the backend still sends the pack and logs `No acknowledgement from the proxy for <player>`: the proxy plugin is missing, older than 1.4, or has a different secret.
+- With the handshake on, the backend still sends the pack and logs `No acknowledgement from the proxy for <player>`: the proxy plugin is missing, older than 1.4, or has a different secret. `/pmproxy status` on the proxy shows whether a secret is set.
 - The proxy offers an old pack: check the proxy log for `ignored a pack message from <server>: ...`. `bad signature` means the secrets differ; `not listed in accept-from` means that backend isn't allowed to publish. On the backend, `/pm status` shows `Proxy link: ...`; `update pending until a player joins` means nobody was online yet, and a `does not listen on packmerger:pack` warning means the proxy plugin isn't installed.
 - BungeeCord: nobody gets the pack from the proxy. Set the secret on both sides (the proxy logs a severe message without one), install PackMerger on the backends, and set `ip_forward: true` in BungeeCord's `config.yml`; without UUID forwarding the backend logs `rejected a pack offer ...: the offer is for another player`.
 

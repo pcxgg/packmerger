@@ -248,6 +248,57 @@ class ProxyCoordinatorTest {
     }
 
     @Test
+    void reload_appliesEditedConfig_andKeepsPushedPacksAndOffers() throws IOException {
+        writeConfig("secret=k", "url=https://config/1.zip");
+        ProxyCoordinator c = start();
+        UUID p = UUID.randomUUID();
+        assertNotNull(c.nextOffer(p, null));
+
+        // Unchanged config: nothing changes, the player is not offered the pack again.
+        assertFalse(c.reload(ProxySettings.load(dir, warnings::add)));
+        assertNull(c.nextOffer(p, null));
+
+        // A backend pushes a pack; a reload with the same config keeps it.
+        assertTrue(c.onBackendMessage("lobby", publish(A1, 10, "k")).changed());
+        assertFalse(c.reload(ProxySettings.load(dir, warnings::add)));
+        assertEquals(A1, c.networkPack());
+
+        // Editing url= takes over, as on a restart.
+        writeConfig("secret=k", "url=https://config/2.zip");
+        assertTrue(c.reload(ProxySettings.load(dir, warnings::add)));
+        assertEquals("https://config/2.zip", c.networkPack().url());
+        assertNotNull(c.nextOffer(p, null), "the changed pack is offered again");
+
+        // Switching the mode is a change too, and takes effect.
+        writeConfig("secret=k", "url=https://config/2.zip", "mode=per-server");
+        assertTrue(c.reload(ProxySettings.load(dir, warnings::add)));
+        assertEquals(ProxySettings.Mode.PER_SERVER, c.settings().mode());
+        assertEquals(A1, c.packFor("lobby"));
+    }
+
+    @Test
+    void statusLines_describeTheSetup() throws IOException {
+        writeConfig("secret=k", "accept-from=lobby");
+        ProxyCoordinator c = start();
+        c.onBackendMessage("lobby", publish(A1, 10, "k"));
+        c.nextOffer(UUID.randomUUID(), null);
+        String status = String.join("\n", c.statusLines("9.9.9"));
+        assertTrue(status.contains("9.9.9"), status);
+        assertTrue(status.contains("protocol v" + PackMessaging.VERSION), status);
+        assertTrue(status.contains("Mode: network (accept-from lobby)"), status);
+        assertTrue(status.contains("Secret: set"), status);
+        assertTrue(status.contains("Network pack: https://a/1.zip (aa01, from lobby"), status);
+        assertTrue(status.contains("Backend lobby: https://a/1.zip"), status);
+        assertTrue(status.contains("Players offered a pack this session: 1"), status);
+        assertFalse(status.contains("k\n"), "never prints the secret");
+
+        writeConfig("secret=");
+        String noSecret = String.join("\n", start().statusLines("1"));
+        assertTrue(noSecret.contains("NOT SET"), noSecret);
+        assertTrue(noSecret.contains("Backends: none") || noSecret.contains("Backend lobby"), noSecret);
+    }
+
+    @Test
     void unreadableState_startsEmpty() throws IOException {
         writeConfig("secret=k");
         Files.writeString(dir.resolve(ProxyState.FILE_NAME), "network.url=https://ok/x.zip\nnetwork.timestamp=notanumber\n");

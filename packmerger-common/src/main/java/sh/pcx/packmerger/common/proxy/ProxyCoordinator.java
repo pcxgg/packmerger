@@ -51,7 +51,7 @@ public final class ProxyCoordinator {
      */
     public record Result(boolean accepted, boolean changed, String detail) {}
 
-    private final ProxySettings settings;
+    private volatile ProxySettings settings;
     private final Path stateFile;
     private final Log log;
     private ProxyState state = new ProxyState();
@@ -90,6 +90,27 @@ public final class ProxyCoordinator {
                     + "can replace the pack. Set the same secret here and as distribution.proxy-secret "
                     + "on the backends.");
         }
+    }
+
+    /**
+     * Applies re-read settings (the {@code reload} command) without a restart: the remembered
+     * packs and which player was offered what are kept, an edited {@code url}/{@code sha1}
+     * takes over as on a start.
+     *
+     * @return {@code true} if the pack someone is offered may have changed (re-offer to
+     *         online players when {@code resend-on-update} is on)
+     */
+    public synchronized boolean reload(ProxySettings newSettings) {
+        PackInfo before = networkPack();
+        ProxySettings.Mode modeBefore = settings.mode();
+        settings = newSettings;
+        applyConfiguredPack();
+        conflictWarned.clear();
+        rejectWarned.clear();
+        PackInfo after = networkPack();
+        boolean networkChanged = before == null ? after != null
+                : after == null || !offerKey(before).equals(offerKey(after));
+        return networkChanged || modeBefore != newSettings.mode();
     }
 
     /** Takes the {@code url}/{@code sha1} of config.properties over when they were edited. */
@@ -229,6 +250,47 @@ public final class ProxyCoordinator {
         if (!s.hasSecret() || pack == null || !pack.hasUrl()) return null;
         return PackMessaging.encode(PackMessage.ack(server, System.currentTimeMillis(), pack, player, PACK_ID),
                 s.secret());
+    }
+
+    /** @return how many players were offered a pack in their current session */
+    public int playersOffered() {
+        return offered.size();
+    }
+
+    /**
+     * The {@code status} command's lines.
+     *
+     * @param version the proxy plugin's version
+     */
+    public synchronized java.util.List<String> statusLines(String version) {
+        ProxySettings s = settings;
+        java.util.List<String> lines = new java.util.ArrayList<>();
+        lines.add("PackMerger proxy " + version + " (message protocol v" + PackMessaging.VERSION + ")");
+        lines.add("Mode: " + s.mode().key() + (s.mode() == ProxySettings.Mode.NETWORK && !s.acceptFrom().isEmpty()
+                ? " (accept-from " + String.join(", ", new java.util.TreeSet<>(s.acceptFrom())) + ")" : ""));
+        lines.add("Secret: " + (s.hasSecret() ? "set (messages signed, handshake acknowledgements sent)"
+                : "NOT SET (messages unauthenticated, no handshake acknowledgements)"));
+        lines.add("Required: " + s.required() + ", resend-on-update: " + s.resendOnUpdate());
+        if (s.mode() == ProxySettings.Mode.NETWORK) {
+            lines.add("Network pack: " + describe(state.network));
+        } else {
+            PackInfo fallback = networkPack();
+            lines.add("Fallback pack (url=): " + (fallback == null ? "none" : fallback.url()));
+        }
+        if (state.servers.isEmpty()) {
+            lines.add("Backends: none has published a pack yet");
+        } else {
+            state.servers.forEach((name, e) -> lines.add("Backend " + name + ": " + describe(e)));
+        }
+        lines.add("Players offered a pack this session: " + offered.size());
+        return lines;
+    }
+
+    private static String describe(ProxyState.Entry e) {
+        if (e == null || !e.pack().hasUrl()) return "none";
+        String sha = e.pack().hasHash() ? e.pack().sha1Hex() : "no SHA-1";
+        String when = e.timestamp() > 0 ? ", published " + java.time.Instant.ofEpochMilli(e.timestamp()) : "";
+        return e.pack().url() + " (" + sha + ", from " + e.source() + when + ")";
     }
 
     private Result reject(String server, String reason) {

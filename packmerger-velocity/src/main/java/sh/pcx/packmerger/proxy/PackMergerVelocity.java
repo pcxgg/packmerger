@@ -1,6 +1,7 @@
 package sh.pcx.packmerger.proxy;
 
 import com.google.inject.Inject;
+import com.velocitypowered.api.command.SimpleCommand;
 import com.velocitypowered.api.event.Subscribe;
 import com.velocitypowered.api.event.connection.DisconnectEvent;
 import com.velocitypowered.api.event.connection.PluginMessageEvent;
@@ -19,10 +20,12 @@ import org.slf4j.Logger;
 import sh.pcx.packmerger.common.Hex;
 import sh.pcx.packmerger.common.PackInfo;
 import sh.pcx.packmerger.common.PackMessaging;
+import sh.pcx.packmerger.common.proxy.ProxyCommand;
 import sh.pcx.packmerger.common.proxy.ProxyCoordinator;
 import sh.pcx.packmerger.common.proxy.ProxySettings;
 
 import java.nio.file.Path;
+import java.util.List;
 
 /**
  * Velocity proxy companion to PackMerger. Offers the merged resource pack from the proxy,
@@ -36,7 +39,8 @@ import java.nio.file.Path;
  * shared with the BungeeCord plugin.</p>
  *
  * <p>After offering, the proxy tells the player's backend which pack it delivers with a
- * signed ACK, so a backend with {@code distribution.proxy-handshake} skips its own send.</p>
+ * signed ACK, so a backend with {@code distribution.proxy-handshake} skips its own send.
+ * {@code /pmproxy status|reload} ({@link ProxyCommand}) shows and re-reads the setup.</p>
  */
 @Plugin(
         id = "packmerger",
@@ -72,6 +76,7 @@ public final class PackMergerVelocity {
         });
         c.start();
         this.coordinator = c;
+        registerCommand();
 
         PackInfo pack = c.networkPack();
         if (settings.mode() == ProxySettings.Mode.PER_SERVER) {
@@ -114,6 +119,38 @@ public final class PackMergerVelocity {
         if (ack != null) connection.sendPluginMessage(channel, ack);
     }
 
+    private void registerCommand() {
+        var manager = proxy.getCommandManager();
+        manager.register(manager.metaBuilder(ProxyCommand.NAME).aliases(ProxyCommand.ALIASES).plugin(this).build(),
+                new SimpleCommand() {
+                    @Override
+                    public void execute(Invocation invocation) {
+                        ProxyCoordinator c = coordinator;
+                        if (c == null) return;
+                        List<String> lines = ProxyCommand.run(invocation.arguments(), c, dataDir,
+                                w -> logger.warn("PackMerger proxy: {}", w), new ProxyCommand.Actions() {
+                                    @Override public List<String> status() {
+                                        return c.statusLines(BuildConstants.VERSION);
+                                    }
+
+                                    @Override public void reofferToOnlinePlayers() {
+                                        for (Player p : proxy.getAllPlayers()) offerAndAcknowledge(c, p);
+                                    }
+                                });
+                        for (String line : lines) invocation.source().sendMessage(Component.text(line));
+                    }
+
+                    @Override
+                    public List<String> suggest(Invocation invocation) {
+                        return ProxyCommand.complete(invocation.arguments());
+                    }
+
+                    @Override
+                    public boolean hasPermission(Invocation invocation) {
+                        return invocation.source().hasPermission(ProxyCommand.PERMISSION);
+                    }
+                });
+    }
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
