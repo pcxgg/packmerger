@@ -199,11 +199,17 @@ def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay ->
     files.file('plugins/PackMerger/e2e-ports.json',
         groovy.json.JsonOutput.toJson([httpPort: httpPort, serverPort: serverPort]))
 }
-// Paper 1.21.x smoke environment: the oldest supported line, run on demand with
-// ./gradlew :packmerger-plugin:plugwrightTestPaper1214 (only smoke.spec.ts; not in the matrix).
+// Smoke environments, run on demand and not part of the plugwrightTest matrix; each runs
+// only smoke.spec.ts:
+//   ./gradlew :packmerger-plugin:plugwrightTestPaper1214   Paper 1.21.4, the oldest supported line
+//   ./gradlew :packmerger-plugin:plugwrightTestFolia       Folia 26.3
 def smokePort = (findProperty('e2eSmokePort') ?: '25570') as int
 def smokeRconPort = (findProperty('e2eSmokeRconPort') ?: '25580') as int
 def smokeHttpPort = (findProperty('e2eSmokeHttpPort') ?: '28570') as int
+def foliaPort = (findProperty('e2eFoliaPort') ?: '25575') as int
+def foliaRconPort = (findProperty('e2eFoliaRconPort') ?: '25585') as int
+def foliaHttpPort = (findProperty('e2eFoliaHttpPort') ?: '28575') as int
+def foliaVersion = '26.3'
 plugwright {
     testsDir.set(file('src/test/e2e'))
     environments { envs ->
@@ -227,8 +233,41 @@ plugwright {
             spec.jvmArgs.set(['-Xmx2G'])
             spec.writeFiles { files -> stageE2eFiles(files, smokePort, smokeHttpPort, 0) }
         }
+        // plugwright only downloads Paper: stageFoliaServer puts a Folia jar (and the
+        // version marker plugwright checks) into the run directory first, so the
+        // provisioner keeps it instead of downloading Paper.
+        envs.create('folia', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
+            spec.minecraftVersion.set(foliaVersion)
+            spec.includeInMatrix.set(false)
+            spec.acceptEula.set(true)
+            spec.port.set(foliaPort)
+            spec.rconPort.set(foliaRconPort)
+            spec.jvmArgs.set(['-Xmx2G'])
+            spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.folia', 'cache', 'libraries'])
+            spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, 0) }
+        }
     }
 }
-tasks.matching { it.name == 'plugwrightTestPaper1214' }.configureEach {
+def foliaRunDir = file('src/test/e2e/generated/folia/run')
+def stageFoliaServer = tasks.register('stageFoliaServer') {
+    description = 'Downloads the latest Folia build for the folia e2e environment'
+    def runDir = foliaRunDir
+    def version = foliaVersion
+    outputs.upToDateWhen { new File(runDir, 'server.jar').isFile() && new File(runDir, '.folia').text == version }
+    doLast {
+        def api = "https://fill.papermc.io/v3/projects/folia/versions/${version}"
+        def builds = new groovy.json.JsonSlurper().parse(new URL(api)).builds
+        def build = builds.max()
+        def info = new groovy.json.JsonSlurper().parse(new URL("${api}/builds/${build}"))
+        def url = info.downloads['server:default'].url
+        runDir.mkdirs()
+        new URL(url).withInputStream { input -> new File(runDir, 'server.jar').bytes = input.bytes }
+        new File(runDir, '.minecraft-version').text = version
+        new File(runDir, '.folia').text = version
+        logger.lifecycle("Staged Folia ${version} build ${build} for the folia e2e environment")
+    }
+}
+tasks.matching { it.name == 'plugwrightProvisionFolia' }.configureEach { dependsOn stageFoliaServer }
+tasks.matching { it.name in ['plugwrightTestPaper1214', 'plugwrightTestFolia'] }.configureEach {
     testFiles.set('smoke')
 }
