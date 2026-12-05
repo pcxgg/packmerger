@@ -20,6 +20,11 @@ Availability and safety fixes. No new settings beyond `merge.limits` (config-ver
 - **Merge size caps** (`merge.limits`, config-version 7): `max-entry-size-mb` (128), `max-total-size-mb` (1024), `max-entries` (200000), `max-remote-download-mb` (512). A pack over a cap, or one that cannot be read, is left out whole instead of half-applied, and `/pm merge` names it.
 - Zip entries with a `..` path segment are skipped.
 - An unparsable higher-priority JSON file now wins as-is instead of being overwritten by the lower packs' merged JSON.
+- **Remote packs stream to disk under `max-remote-download-mb`.** Downloads were read into memory with no size check; they are now written to a temporary file, refused when `Content-Length` is over the cap and aborted once the streamed size passes it, keeping the cached copy. A deleted cache file is downloaded again instead of a `304` being reported as success. Logs show the configured URL without credentials or query string, never the environment-substituted one.
+- **Polymath streams the pack** from disk instead of holding it in memory twice, and `upload.polymath.secret` resolves `${NAME}` environment variables like `distribution.proxy-secret`.
+- **Self-host under load:** when `rate-limit` downloads are running, further downloads wait up to 30 s for a slot instead of getting `429` at once (and only then get `429` with `Retry-After`); a download whose client stops reading for 30 s is closed so it cannot hold a slot; the server pool has a thread per slot plus spares instead of `max(4, cores)`.
+- **Proxy double offer:** with `distribution.proxy-notify` on, the backend sends its pack under the proxy's network pack id, so if both the backend and the proxy offer it the second offer replaces the first instead of stacking two copies. The message format is unchanged.
+- Polymath and S3 uploads are tried up to three times (2 s, then 4 s apart) before the fallback provider is used.
 - Validation: `pack-format-check: "warn"` is a warning whatever the drift (it raised an error for drift above 1, which with rollback discarded every merge after a server upgrade); a non-object `pack.mcmeta` is an error instead of an exception; missing-texture/model warnings skip `minecraft:` references the pack set does not ship, so `fail-on-warnings` is usable; an unknown newer server version is reported once.
 
 ### Removed
