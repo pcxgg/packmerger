@@ -72,4 +72,77 @@ class SoundsMergeStrategyTest {
         assertEquals("high.subtitle", event.get("subtitle").getAsString());
         assertEquals(2, event.getAsJsonArray("sounds").size());
     }
+
+    @Test
+    void replaceTrue_inHigh_dropsLowSounds() {
+        JsonObject high = JsonMerger.parseJson("""
+                { "ambient.cave": { "replace": true, "sounds": ["high:cave"] } }""");
+        JsonObject low = JsonMerger.parseJson("""
+                { "ambient.cave": { "sounds": ["low:cave1", "low:cave2"], "subtitle": "low" } }""");
+
+        JsonObject event = strategy.merge(high, low, CTX).getAsJsonObject("ambient.cave");
+
+        assertEquals(1, event.getAsJsonArray("sounds").size(), "replace: true must discard the lower pack's sounds");
+        assertEquals("high:cave", event.getAsJsonArray("sounds").get(0).getAsString());
+        assertTrue(event.get("replace").getAsBoolean());
+        assertFalse(event.has("subtitle"), "the replacing event is used whole");
+    }
+
+    @Test
+    void replaceTrue_inLow_isKeptWhenHighAdds() {
+        JsonObject high = JsonMerger.parseJson("""
+                { "ambient.cave": { "replace": false, "sounds": ["high:cave"] } }""");
+        JsonObject low = JsonMerger.parseJson("""
+                { "ambient.cave": { "replace": true, "sounds": ["low:cave"] } }""");
+
+        JsonObject event = strategy.merge(high, low, CTX).getAsJsonObject("ambient.cave");
+
+        assertEquals(2, event.getAsJsonArray("sounds").size());
+        assertTrue(event.get("replace").getAsBoolean(),
+                "the lower pack replaced the vanilla sounds; the merged event still has to");
+    }
+
+    @Test
+    void nonArraySounds_inHigh_keepsLowAndWarns() {
+        JsonObject high = JsonMerger.parseJson("""
+                { "a": { "sounds": "not-an-array" }, "b": { "sounds": ["high:b"] } }""");
+        JsonObject low = JsonMerger.parseJson("""
+                { "a": { "sounds": ["low:a"] }, "b": { "sounds": ["low:b"] } }""");
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+
+        JsonObject merged = strategy.merge(high, low,
+                new MergeContext("assets/minecraft/sounds.json", "high.zip", "low.zip", warnings::add, null));
+
+        assertEquals("low:a", merged.getAsJsonObject("a").getAsJsonArray("sounds").get(0).getAsString());
+        assertEquals(2, merged.getAsJsonObject("b").getAsJsonArray("sounds").size(),
+                "a malformed event must not stop the other events from merging");
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.get(0).contains("'a'") && warnings.get(0).contains("high.zip"), warnings.get(0));
+    }
+
+    @Test
+    void nonArraySounds_inLow_usesHigh() {
+        JsonObject high = JsonMerger.parseJson("""
+                { "a": { "sounds": ["high:a"] } }""");
+        JsonObject low = JsonMerger.parseJson("""
+                { "a": { "sounds": { "oops": 1 } } }""");
+
+        JsonObject merged = strategy.merge(high, low, CTX);
+
+        assertEquals(1, merged.getAsJsonObject("a").getAsJsonArray("sounds").size());
+        assertEquals("high:a", merged.getAsJsonObject("a").getAsJsonArray("sounds").get(0).getAsString());
+    }
+
+    @Test
+    void nonObjectEvent_inEitherPack_doesNotThrow() {
+        JsonObject high = JsonMerger.parseJson("""
+                { "a": 5, "b": { "sounds": ["high:b"] } }""");
+        JsonObject low = JsonMerger.parseJson("""
+                { "a": { "sounds": ["low:a"] }, "b": [] }""");
+
+        JsonObject merged = strategy.merge(high, low, CTX);
+
+        assertEquals("low:a", merged.getAsJsonObject("a").getAsJsonArray("sounds").get(0).getAsString());
+        assertEquals("high:b", merged.getAsJsonObject("b").getAsJsonArray("sounds").get(0).getAsString());
+    }
 }

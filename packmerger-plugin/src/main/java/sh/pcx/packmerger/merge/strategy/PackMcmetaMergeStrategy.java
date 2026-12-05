@@ -20,7 +20,11 @@ import java.util.Map;
  * <ul>
  *   <li>{@code overlays.entries} — packs like QualityArmory use Minecraft's
  *       native overlay system to ship version-specific assets and declare the
- *       overlay directories here. Concatenated and deduped by {@code directory}.</li>
+ *       overlay directories here. Concatenated; an entry is dropped as a duplicate
+ *       only when its {@code directory} <em>and</em> its format range match an entry
+ *       of the higher-priority pack. Two packs that use the same directory for
+ *       different format ranges keep both entries (the directory then applies to
+ *       either range) and a warning names the directory.</li>
  *   <li>{@code filter.block} — declares namespace/path pairs that should be
  *       hidden from the client. When two packs both filter vanilla assets,
  *       one side's filters would otherwise be lost. Concatenated and deduped
@@ -102,6 +106,31 @@ public class PackMcmetaMergeStrategy implements MergeStrategy {
         return "pack_mcmeta";
     }
 
+    /**
+     * Combines an operator-supplied {@code packs/pack.mcmeta} with the pack.mcmeta the
+     * merge produced. The custom file decides everything it declares ({@code pack},
+     * {@code language}, ...), but the merged {@code overlays} and {@code filter} blocks
+     * are kept (unioned with the custom file's own, custom entries first): they describe
+     * directories and filters that exist in the merged output, and dropping them
+     * disables every overlay the source packs ship.
+     *
+     * @return the combined metadata, or {@code null} when the merged file contributes
+     *         nothing (the custom file can then be used byte for byte)
+     */
+    public static JsonObject applyCustom(JsonObject custom, JsonObject merged, MergeContext ctx) {
+        if (merged == null) return null;
+        JsonObject mergedOverlays = getObjectOrNull(merged, OVERLAYS_KEY);
+        JsonObject mergedFilter = getObjectOrNull(merged, FILTER_KEY);
+        if (mergedOverlays == null && mergedFilter == null) return null;
+
+        JsonObject result = copyWithout(custom, OVERLAYS_KEY, FILTER_KEY);
+        JsonObject overlays = mergeOverlays(custom, merged, ctx);
+        if (overlays != null) result.add(OVERLAYS_KEY, overlays);
+        JsonObject filter = mergeFilter(custom, merged);
+        if (filter != null) result.add(FILTER_KEY, filter);
+        return result;
+    }
+
     private static JsonObject mergeOverlays(JsonObject high, JsonObject low, MergeContext ctx) {
         JsonObject highOverlays = getObjectOrNull(high, OVERLAYS_KEY);
         JsonObject lowOverlays = getObjectOrNull(low, OVERLAYS_KEY);
@@ -115,6 +144,7 @@ public class PackMcmetaMergeStrategy implements MergeStrategy {
         JsonArray lowEntries = getArrayOrEmpty(lowOverlays, ENTRIES_KEY);
         if (highEntries.size() > 0 || lowEntries.size() > 0) {
             JsonArray mergedEntries = JsonMerger.concatArraysWithDedup(highEntries, lowEntries, PackMcmetaMergeStrategy::entryIdentity);
+            warnOverlayRangeConflicts(highEntries, lowEntries, ctx);
             if (highEntries.size() > 0 && lowEntries.size() > 0) {
                 int completed = completeOverlayFormats(mergedEntries);
                 if (completed > 0) {
@@ -147,17 +177,77 @@ public class PackMcmetaMergeStrategy implements MergeStrategy {
     }
 
     /**
-     * Dedup key for an overlay entry, based on its {@code directory}. Entries
-     * without a usable directory fall back to their full string form so malformed
-     * or unrecognized entries are never silently merged together.
+     * Dedup key for an overlay entry: its {@code directory} plus the format range it
+     * declares ({@code formats}, {@code min_format}, {@code max_format}, each reduced to
+     * its major numbers so {@code [34, 45]} and {@code {"min_inclusive": 34,
+     * "max_inclusive": 45}} compare equal). Keying on the directory alone silently
+     * dropped the lower-priority pack's range when two packs used the same directory
+     * name for different versions. Entries without a usable directory fall back to their
+     * full string form so malformed or unrecognized entries are never merged together.
      */
-    private static String entryIdentity(JsonElement element) {
+    static String entryIdentity(JsonElement element) {
         if (!element.isJsonObject()) return element.toString();
         JsonObject obj = element.getAsJsonObject();
-        if (obj.has(DIRECTORY_KEY) && obj.get(DIRECTORY_KEY).isJsonPrimitive()) {
-            return obj.get(DIRECTORY_KEY).getAsString();
+        String directory = overlayDirectory(obj);
+        if (directory == null) return element.toString();
+        return directory + "|" + overlayRangeSignature(obj);
+    }
+
+    private static String overlayDirectory(JsonObject entry) {
+        if (entry.has(DIRECTORY_KEY) && entry.get(DIRECTORY_KEY).isJsonPrimitive()) {
+            return entry.get(DIRECTORY_KEY).getAsString();
         }
-        return element.toString();
+        return null;
+    }
+
+    /** The format range an overlay entry declares, in a canonical, comparable form. */
+    private static String overlayRangeSignature(JsonObject entry) {
+        int[] formats = readIntRange(entry.get(FORMATS));
+        Integer min = readMajor(entry.get(MIN_FORMAT));
+        Integer max = readMajor(entry.get(MAX_FORMAT));
+        return (formats == null ? "-" : formats[0] + ".." + formats[1]) + "|"
+                + (min == null ? "-" : min) + "|" + (max == null ? "-" : max);
+    }
+
+    /** Human-readable range of an overlay entry for the conflict warning. */
+    private static String describeOverlayRange(JsonObject entry) {
+        int[] formats = readIntRange(entry.get(FORMATS));
+        Integer min = readMajor(entry.get(MIN_FORMAT));
+        Integer max = readMajor(entry.get(MAX_FORMAT));
+        StringBuilder sb = new StringBuilder();
+        if (formats != null) sb.append("formats ").append(formats[0]).append("..").append(formats[1]);
+        if (min != null || max != null) {
+            if (sb.length() > 0) sb.append(", ");
+            sb.append("min_format ").append(min == null ? "-" : min).append(" / max_format ").append(max == null ? "-" : max);
+        }
+        return sb.length() == 0 ? "no format range" : sb.toString();
+    }
+
+    /**
+     * Warns once per directory that both packs declare with different format ranges.
+     * Both entries are kept, so nothing is lost, but the packs' files inside that
+     * directory are combined and apply to either range.
+     */
+    private static void warnOverlayRangeConflicts(JsonArray highEntries, JsonArray lowEntries, MergeContext ctx) {
+        Map<String, JsonObject> highByDirectory = new java.util.LinkedHashMap<>();
+        for (JsonElement el : highEntries) {
+            if (!el.isJsonObject()) continue;
+            String dir = overlayDirectory(el.getAsJsonObject());
+            if (dir != null) highByDirectory.putIfAbsent(dir, el.getAsJsonObject());
+        }
+        java.util.Set<String> warned = new java.util.HashSet<>();
+        for (JsonElement el : lowEntries) {
+            if (!el.isJsonObject()) continue;
+            JsonObject low = el.getAsJsonObject();
+            String dir = overlayDirectory(low);
+            JsonObject high = dir == null ? null : highByDirectory.get(dir);
+            if (high == null || overlayRangeSignature(high).equals(overlayRangeSignature(low))) continue;
+            if (!warned.add(dir)) continue;
+            ctx.warn("pack.mcmeta: overlay directory '" + dir + "' is declared by " + ctx.highLabel() + " ("
+                    + describeOverlayRange(high) + ") and by " + ctx.lowLabel() + " (" + describeOverlayRange(low)
+                    + "); both entries are kept, so the directory applies to either range and both packs' "
+                    + "files in it are combined. Rename the directory in one pack if that is not intended.");
+        }
     }
 
     /**

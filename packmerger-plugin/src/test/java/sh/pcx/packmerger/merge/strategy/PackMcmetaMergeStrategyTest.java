@@ -59,7 +59,38 @@ class PackMcmetaMergeStrategyTest {
     }
 
     @Test
-    void overlays_entries_dedup_highWinsOnDirectoryCollision() {
+    void overlays_entries_dedup_whenDirectoryAndRangeMatch() {
+        JsonObject high = JsonMerger.parseJson("""
+                {
+                  "overlays": {
+                    "entries": [
+                      { "directory": "1_21_6", "formats": [63, 64] }
+                    ]
+                  }
+                }""");
+        JsonObject low = JsonMerger.parseJson("""
+                {
+                  "overlays": {
+                    "entries": [
+                      { "directory": "1_21_6", "formats": { "min_inclusive": 63, "max_inclusive": 64 } },
+                      { "directory": "1_21_5", "formats": 55 }
+                    ]
+                  }
+                }""");
+        List<String> warnings = new ArrayList<>();
+
+        JsonArray entries = strategy.merge(high, low, new MergeContext("pack.mcmeta", warnings::add))
+                .getAsJsonObject("overlays")
+                .getAsJsonArray("entries");
+
+        assertEquals(2, entries.size(), "the same directory with the same range is one entry");
+        assertEquals("1_21_6", entries.get(0).getAsJsonObject().get("directory").getAsString());
+        assertEquals("1_21_5", entries.get(1).getAsJsonObject().get("directory").getAsString());
+        assertTrue(warnings.isEmpty(), "an identical range is not a conflict: " + warnings);
+    }
+
+    @Test
+    void overlays_entries_sameDirectoryDifferentRanges_bothKeptAndWarned() {
         JsonObject high = JsonMerger.parseJson("""
                 {
                   "overlays": {
@@ -77,16 +108,57 @@ class PackMcmetaMergeStrategyTest {
                     ]
                   }
                 }""");
+        List<String> warnings = new ArrayList<>();
 
-        JsonArray entries = strategy.merge(high, low, CTX)
+        JsonArray entries = strategy.merge(high, low,
+                        new MergeContext("pack.mcmeta", "high.zip", "low.zip", warnings::add, null))
                 .getAsJsonObject("overlays")
                 .getAsJsonArray("entries");
 
+        assertEquals(3, entries.size(), "the lower pack's range for the shared directory must survive");
+        assertEquals(99, entries.get(0).getAsJsonObject().get("formats").getAsInt());
+        assertEquals("1_21_6", entries.get(1).getAsJsonObject().get("directory").getAsString());
+        assertEquals(63, entries.get(1).getAsJsonObject().get("formats").getAsInt());
+        assertEquals(1, warnings.size(), warnings.toString());
+        assertTrue(warnings.get(0).contains("'1_21_6'") && warnings.get(0).contains("high.zip")
+                && warnings.get(0).contains("low.zip"), warnings.get(0));
+    }
+
+    @Test
+    void applyCustom_keepsMergedOverlaysAndFilter() {
+        JsonObject custom = JsonMerger.parseJson("""
+                {
+                  "pack": { "pack_format": 46, "description": "My server" },
+                  "overlays": { "entries": [ { "directory": "mine", "formats": 46 } ] }
+                }""");
+        JsonObject merged = JsonMerger.parseJson("""
+                {
+                  "pack": { "pack_format": 34, "description": "merged" },
+                  "overlays": { "entries": [ { "directory": "legacy", "formats": [15, 45] } ] },
+                  "filter": { "block": [ { "namespace": "minecraft", "path": "textures/x.png" } ] }
+                }""");
+
+        JsonObject result = PackMcmetaMergeStrategy.applyCustom(custom, merged, CTX);
+
+        assertEquals("My server", result.getAsJsonObject("pack").get("description").getAsString());
+        assertEquals(46, result.getAsJsonObject("pack").get("pack_format").getAsInt());
+        JsonArray entries = result.getAsJsonObject("overlays").getAsJsonArray("entries");
         assertEquals(2, entries.size());
-        JsonObject first = entries.get(0).getAsJsonObject();
-        assertEquals("1_21_6", first.get("directory").getAsString());
-        assertEquals(99, first.get("formats").getAsInt());
-        assertEquals("1_21_5", entries.get(1).getAsJsonObject().get("directory").getAsString());
+        assertEquals("mine", entries.get(0).getAsJsonObject().get("directory").getAsString());
+        assertEquals("legacy", entries.get(1).getAsJsonObject().get("directory").getAsString());
+        assertEquals(1, result.getAsJsonObject("filter").getAsJsonArray("block").size());
+    }
+
+    @Test
+    void applyCustom_nothingToKeep_returnsNull() {
+        JsonObject custom = JsonMerger.parseJson("""
+                { "pack": { "pack_format": 46, "description": "My server" } }""");
+        JsonObject merged = JsonMerger.parseJson("""
+                { "pack": { "pack_format": 34, "description": "merged" } }""");
+
+        assertNull(PackMcmetaMergeStrategy.applyCustom(custom, merged, CTX),
+                "without merged overlays/filter the custom file is used verbatim");
+        assertNull(PackMcmetaMergeStrategy.applyCustom(custom, null, CTX));
     }
 
     @Test
