@@ -8,8 +8,15 @@ package sh.pcx.packmerger.remote;
  * @param detail a short human-readable diagnostic (bytes fetched, error
  *               message, cache-hit notice, etc.) — goes straight to logs and
  *               {@code /pm fetch} output
+ * @param changed {@code true} if the cached zip now has different bytes than before
+ *               the fetch (a 200 that returned the same bytes is not a change)
  */
-public record FetchResult(String alias, Status status, String detail) {
+public record FetchResult(String alias, Status status, String detail, boolean changed) {
+
+    /** A result whose {@link #changed()} is {@code true} exactly when it is {@link Status#FETCHED}. */
+    public FetchResult(String alias, Status status, String detail) {
+        this(alias, status, detail, status == Status.FETCHED);
+    }
 
     public enum Status {
         /** Successfully downloaded new bytes. */

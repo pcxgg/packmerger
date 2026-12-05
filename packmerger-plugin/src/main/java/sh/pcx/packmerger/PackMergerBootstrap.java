@@ -366,6 +366,10 @@ public class PackMergerBootstrap implements PackMergerApi {
         // has enabled (the first tick runs after startup) and off the main thread.
         platform.scheduler().runGlobal(() -> platform.scheduler().runAsync(competingHostManager::scan));
 
+        // Re-fetch remote packs that have a schedule (remote-packs.<alias>.schedule) and
+        // merge when one of them changed. Nothing runs while no pack has a schedule.
+        platform.scheduler().runAsyncAtFixedRate(this::refreshScheduledRemotes, 1, 1, TimeUnit.MINUTES);
+
         // Re-sign a published presigned S3 URL before it expires (private buckets).
         // Cheap when nothing is due: no network unless half the URL's lifetime passed.
         platform.scheduler().runAsyncAtFixedRate(this::refreshPresignedUrl, 1, 1, TimeUnit.MINUTES);
@@ -1355,6 +1359,49 @@ public class PackMergerBootstrap implements PackMergerApi {
             List<FetchResult> results = remotePackManager.fetchAll(
                     configManager.getRemotePacks(), RemotePackManager.Trigger.RELOAD);
             logRemoteFetchResults(results);
+        }
+    }
+
+    /** Which remote packs are due for their scheduled re-fetch. */
+    private final sh.pcx.packmerger.remote.RemoteRefreshScheduler remoteSchedule =
+            new sh.pcx.packmerger.remote.RemoteRefreshScheduler();
+
+    /** A scheduled re-fetch is running (a slow download must not overlap the next tick's). */
+    private final AtomicBoolean scheduledRefreshRunning = new AtomicBoolean(false);
+
+    /** @return the scheduled re-fetch bookkeeping ({@code /pm status}) */
+    public sh.pcx.packmerger.remote.RemoteRefreshScheduler getRemoteSchedule() { return remoteSchedule; }
+
+    /**
+     * Once a minute: fetches the remote packs whose {@code schedule} is due and requests a
+     * merge only when one of them now has different bytes (a 304, a matching pin or a 200
+     * with the same content is not a change).
+     */
+    private void refreshScheduledRemotes() {
+        if (remotePackManager == null || configManager == null || platform.isStopping()) return;
+        if (!scheduledRefreshRunning.compareAndSet(false, true)) return;
+        try {
+            List<sh.pcx.packmerger.remote.RemoteSpec> due = remoteSchedule.takeDue(
+                    configManager.getRemotePacks(), Instant.now(), java.time.ZoneId.systemDefault());
+            if (due.isEmpty()) return;
+            List<FetchResult> results = remotePackManager.fetchAll(due, RemotePackManager.Trigger.SCHEDULED);
+            List<String> changed = new ArrayList<>();
+            for (FetchResult r : results) {
+                if (r.changed()) changed.add(r.alias());
+                if (r.isFailure()) {
+                    logRemoteFetchResults(List.of(r));
+                } else {
+                    logger.debug("[remote] scheduled refresh of " + r.alias() + ": " + r.status() + " (" + r.detail() + ")");
+                }
+            }
+            if (!changed.isEmpty()) {
+                logger.remote("scheduled refresh: " + String.join(", ", changed) + " changed; merging");
+                requestMerge("scheduled remote refresh (" + String.join(", ", changed) + ")");
+            }
+        } catch (RuntimeException e) {
+            logger.warning("Scheduled remote pack refresh failed: " + e.getMessage());
+        } finally {
+            scheduledRefreshRunning.set(false);
         }
     }
 

@@ -494,6 +494,7 @@ remote-packs:
   quality-armory:
     url: "https://github.com/user/repo/releases/latest/download/pack.zip"
     refresh: "on-startup"     # "on-startup" | "on-reload" | "manual"
+    schedule: "every 6h"      # optional: also re-fetch on a timer or cron expression
     auth:
       type: "bearer"
       token: "${GITHUB_TOKEN}"
@@ -503,6 +504,14 @@ Use `/pm fetch` or `/pm fetch <alias>` to force a re-download outside the
 configured refresh policy. If a fetch fails but a cached copy exists,
 PackMerger uses the cache and logs a warning — transient network failures
 don't take your pack offline.
+
+`schedule:` re-fetches a pack on its own and merges only when the zip's bytes
+changed (a 304, a matching pin or identical bytes cause no merge). It takes an
+interval, `every 30m` (`m`, `h` or `d`, at least one minute, counted from the
+previous check), or a five-field cron expression in the server's time zone,
+`0 4 * * *` (minute, hour, day of month, month, day of week; `*`, numbers,
+ranges, lists and `*/n` steps; no names). Checks run once a minute; `/pm fetch`
+shows the next scheduled check.
 
 `sha256: "<64 hex digits>"` pins a remote pack to one exact zip: a download
 with another hash is discarded, a cached copy with another hash is deleted

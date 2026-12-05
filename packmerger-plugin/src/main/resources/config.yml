@@ -58,6 +58,17 @@ priority:
 #   "on-reload"  — fetch on startup AND on /pm reload
 #   "manual"     — only fetch on /pm fetch <alias>
 #
+# schedule (optional, ADDED in config-version 10) re-fetches the pack on its own,
+# on top of the refresh policy, and merges only when the downloaded zip has
+# different bytes (a 304, a matching sha256 pin or the same bytes again cause no
+# merge). Either an interval counted from the previous check:
+#   schedule: "every 30m"            # units: m (minutes, at least 1), h, d
+# or a five-field cron expression in the server's time zone:
+#   schedule: "0 4 * * *"            # minute hour day-of-month month day-of-week
+# Cron fields take *, numbers, ranges (1-5), lists (1,15) and steps (*/15);
+# day-of-week is 0-7 (0 and 7 are Sunday); names (MON, JAN) are not supported.
+# Checks run once a minute. An invalid schedule is logged and ignored.
+#
 # HTTP caching (ETag / Last-Modified) is honored automatically; unchanged
 # origins return 304 and the cached copy is reused.
 #
@@ -88,6 +99,7 @@ remote-packs:
 #    url: "https://github.com/user/repo/releases/latest/download/pack.zip"
 #    refresh: "on-startup"
 #    sha256: "<64 hex digits>"       # optional pin
+#    schedule: "every 6h"             # optional scheduled re-fetch
 #    # auth block is optional
 #    auth:
 #      type: "bearer"                 # "none", "bearer", or "basic"

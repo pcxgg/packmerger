@@ -210,6 +210,38 @@ class RemotePackFetchTest {
     }
 
     @Test
+    void sameBytesFromAnOriginWithoutValidatorsIsNotAChange() throws Exception {
+        body.set(bytes(300));
+        RemotePackManager m = manager(0);
+        FetchResult first = m.fetchInto(spec(url()), dir.toFile());
+        assertTrue(first.changed());
+        assertTrue(RemotePackManager.parseMeta(dir.resolve("pack.meta.json")).get("sha256").matches("[0-9a-f]{64}"));
+
+        FetchResult again = m.fetchInto(spec(url()), dir.toFile());
+        assertEquals(FetchResult.Status.FETCHED, again.status());
+        assertFalse(again.changed(), "200 with identical bytes");
+        assertTrue(again.detail().contains("unchanged"), again.detail());
+
+        body.set(bytes(301));
+        assertTrue(m.fetchInto(spec(url()), dir.toFile()).changed());
+
+        status.set(304);
+        assertFalse(m.fetchInto(spec(url()), dir.toFile()).changed());
+    }
+
+    @Test
+    void scheduledTriggerIgnoresTheRefreshPolicy() {
+        body.set(bytes(10));
+        RemoteSpec manual = new RemoteSpec("pack", url(), "manual", RemoteSpec.AuthSpec.NONE, true);
+        RemotePackManager m = manager(0);
+        assertEquals(FetchResult.Status.SKIPPED_BY_POLICY,
+                m.fetchAll(List.of(manual), RemotePackManager.Trigger.STARTUP).get(0).status());
+        // fetchAll writes to the manager's cache dir (dir), same as fetchInto above.
+        assertEquals(FetchResult.Status.FETCHED,
+                m.fetchAll(List.of(manual), RemotePackManager.Trigger.SCHEDULED).get(0).status());
+    }
+
+    @Test
     void redactUrl() {
         assertEquals("https://example.com/p.zip", RemotePackManager.redactUrl("https://example.com/p.zip"));
         assertEquals("https://example.com/p.zip?…", RemotePackManager.redactUrl("https://example.com/p.zip?sig=abc"));

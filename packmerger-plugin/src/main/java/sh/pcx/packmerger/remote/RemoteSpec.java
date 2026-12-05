@@ -20,6 +20,8 @@ package sh.pcx.packmerger.remote;
  * @param sha256    optional pin: the lowercase hex SHA-256 the downloaded zip must
  *                  have ({@code null} = not pinned). A download with another hash is
  *                  discarded, and a cached copy with another hash is never merged.
+ * @param schedule  optional scheduled re-fetch ({@code null} = only the refresh
+ *                  policy and {@code /pm fetch}); see {@link RefreshSchedule}
  */
 public record RemoteSpec(
         String alias,
@@ -27,7 +29,8 @@ public record RemoteSpec(
         String refresh,
         AuthSpec auth,
         boolean allowHttp,
-        String sha256) {
+        String sha256,
+        RefreshSchedule schedule) {
 
     private static final java.util.regex.Pattern SHA256 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
 
@@ -35,9 +38,14 @@ public record RemoteSpec(
         sha256 = normalizeSha256(sha256);
     }
 
-    /** An unpinned spec. */
+    /** An unpinned, unscheduled spec. */
     public RemoteSpec(String alias, String url, String refresh, AuthSpec auth, boolean allowHttp) {
-        this(alias, url, refresh, auth, allowHttp, null);
+        this(alias, url, refresh, auth, allowHttp, null, null);
+    }
+
+    /** An unscheduled spec. */
+    public RemoteSpec(String alias, String url, String refresh, AuthSpec auth, boolean allowHttp, String sha256) {
+        this(alias, url, refresh, auth, allowHttp, sha256, null);
     }
 
     /**

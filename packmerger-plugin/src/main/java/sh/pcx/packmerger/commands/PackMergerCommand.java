@@ -776,6 +776,7 @@ public class PackMergerCommand {
             List<FetchResult> results = rpm.fetchAll(specs, RemotePackManager.Trigger.MANUAL);
             for (FetchResult r : results) {
                 plugin.send(sender, MINI.deserialize(fetchLine(r)));
+                sendNextScheduled(sender, r.alias());
             }
             plugin.send(sender, MINI.deserialize("<gray>Triggering merge with refreshed packs…</gray>"));
             plugin.mergeAndUpload(sender);
@@ -799,10 +800,20 @@ public class PackMergerCommand {
         plugin.scheduler().runAsync(() -> {
             FetchResult result = plugin.getRemotePackManager().fetch(spec);
             plugin.send(sender, MINI.deserialize(fetchLine(result)));
+            sendNextScheduled(sender, alias);
             plugin.send(sender, MINI.deserialize("<gray>Triggering merge with refreshed pack…</gray>"));
             plugin.mergeAndUpload(sender);
         });
         return 1;
+    }
+
+    /** Adds the next scheduled re-fetch of {@code alias} ({@code remote-packs.<alias>.schedule}), if any. */
+    private void sendNextScheduled(CommandSender sender, String alias) {
+        java.time.Instant next = plugin.getRemoteSchedule().nextDue(alias);
+        if (next == null) return;
+        String when = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+                .withZone(java.time.ZoneId.systemDefault()).format(next);
+        plugin.send(sender, MINI.deserialize("<gray>  next scheduled check: " + when + "</gray>"));
     }
 
     private static String fetchLine(FetchResult r) {

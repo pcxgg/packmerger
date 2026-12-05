@@ -103,7 +103,8 @@ public class RemotePackManager {
         return new File(cacheDir(), alias + ".zip");
     }
 
-    public enum Trigger { STARTUP, RELOAD, MANUAL }
+    /** Why a batch is fetched; {@link #MANUAL} and {@link #SCHEDULED} ignore the refresh policy. */
+    public enum Trigger { STARTUP, RELOAD, MANUAL, SCHEDULED }
 
     /**
      * Fetches every remote spec whose refresh policy matches the given trigger.
@@ -114,7 +115,7 @@ public class RemotePackManager {
             boolean eligible = switch (trigger) {
                 case STARTUP -> spec.shouldFetchOnStartup();
                 case RELOAD -> spec.shouldFetchOnStartup() || spec.shouldFetchOnReload();
-                case MANUAL -> true;
+                case MANUAL, SCHEDULED -> true;
             };
             if (!eligible) {
                 out.add(new FetchResult(spec.alias(), FetchResult.Status.SKIPPED_BY_POLICY,
@@ -245,17 +246,22 @@ public class RemotePackManager {
                     logger.warning("[remote] " + spec.alias() + ": " + msg);
                     return failure(spec, cacheFile, msg);
                 }
+                // An origin without ETag/Last-Modified answers 200 with the same bytes: compare
+                // with what was cached so an unchanged pack does not count as a change.
+                String previousSha256 = previousSha256(cacheFile, meta);
+                boolean changed = !downloadedSha256.equals(previousSha256);
                 Files.move(tmp.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
 
                 // Capture conditional-request headers for next time
                 CachedMeta newMeta = new CachedMeta(
                         resp.headers().firstValue("ETag").orElse(null),
                         resp.headers().firstValue("Last-Modified").orElse(null),
-                        Instant.now().toString());
+                        Instant.now().toString(), downloadedSha256);
                 saveMeta(metaFile, newMeta);
 
-                logger.remote("fetched " + spec.alias() + ": " + written + " bytes");
-                return new FetchResult(spec.alias(), FetchResult.Status.FETCHED, written + " bytes");
+                String detail = written + " bytes" + (changed ? "" : ", unchanged");
+                logger.remote("fetched " + spec.alias() + ": " + detail);
+                return new FetchResult(spec.alias(), FetchResult.Status.FETCHED, detail, changed);
             }
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
@@ -413,7 +419,18 @@ public class RemotePackManager {
      * headers the origin returned last time. Plain Gson JSON, not versioned —
      * we can break the format at any time because it's regenerated on every fetch.
      */
-    private record CachedMeta(String etag, String lastModified, String fetchedAt) {}
+    private record CachedMeta(String etag, String lastModified, String fetchedAt, String sha256) {}
+
+    /** The SHA-256 of the cached zip before this fetch: from the sidecar, else hashed; {@code null} if none. */
+    private String previousSha256(File cacheFile, CachedMeta meta) {
+        if (!cacheFile.isFile()) return null;
+        if (meta != null && meta.sha256() != null) return meta.sha256();
+        try {
+            return sha256Hex(cacheFile);
+        } catch (IOException e) {
+            return null;
+        }
+    }
 
     private CachedMeta loadMeta(File f) {
         if (!f.isFile()) return null;
@@ -423,7 +440,8 @@ public class RemotePackManager {
             return new CachedMeta(
                     obj.has("etag") && !obj.get("etag").isJsonNull() ? obj.get("etag").getAsString() : null,
                     obj.has("lastModified") && !obj.get("lastModified").isJsonNull() ? obj.get("lastModified").getAsString() : null,
-                    obj.has("fetchedAt") && !obj.get("fetchedAt").isJsonNull() ? obj.get("fetchedAt").getAsString() : null);
+                    obj.has("fetchedAt") && !obj.get("fetchedAt").isJsonNull() ? obj.get("fetchedAt").getAsString() : null,
+                    obj.has("sha256") && !obj.get("sha256").isJsonNull() ? obj.get("sha256").getAsString() : null);
         } catch (IOException | JsonSyntaxException | IllegalStateException e) {
             return null;
         }
@@ -434,6 +452,7 @@ public class RemotePackManager {
         obj.addProperty("etag", meta.etag());
         obj.addProperty("lastModified", meta.lastModified());
         obj.addProperty("fetchedAt", meta.fetchedAt());
+        obj.addProperty("sha256", meta.sha256());
         try {
             Files.writeString(f.toPath(), obj.toString(), StandardCharsets.UTF_8);
         } catch (IOException e) {

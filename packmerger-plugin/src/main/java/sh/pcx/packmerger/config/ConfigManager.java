@@ -584,7 +584,17 @@ public class ConfigManager {
                     continue;
                 }
 
-                remotePacks.add(new RemoteSpec(alias, url, refresh, auth, allowHttp, sha256));
+                sh.pcx.packmerger.remote.RefreshSchedule schedule = null;
+                try {
+                    schedule = sh.pcx.packmerger.remote.RefreshSchedule.parse(s.getString("schedule"));
+                } catch (IllegalArgumentException e) {
+                    // The pack itself is fine; only the scheduled re-fetch is off.
+                    plugin.getLogger().log(Level.WARNING,
+                            "remote-pack '" + alias + "': invalid schedule (" + e.getMessage()
+                                    + "); it is only fetched by its refresh policy and /pm fetch");
+                }
+
+                remotePacks.add(new RemoteSpec(alias, url, refresh, auth, allowHttp, sha256, schedule));
             }
         }
 
