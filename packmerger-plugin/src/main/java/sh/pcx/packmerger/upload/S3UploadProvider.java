@@ -21,7 +21,11 @@ import java.util.function.Supplier;
  *       Each new merge writes a new key, so clients that have cached the
  *       previous URL keep their cached copy until a hash change forces a
  *       re-download. A retention policy (see {@code keep-latest}) keeps
- *       storage bounded by deleting older keys after each successful upload.</li>
+ *       storage bounded by deleting older keys after each successful upload.
+ *       When another PackMerger instance already owns that key (same content on two
+ *       servers sharing a bucket), this instance uploads to
+ *       {@code &lt;prefix&gt;&lt;sha1&gt;-&lt;instance&gt;.zip} instead, so neither server's
+ *       retention can delete the object the other one publishes.</li>
  *   <li><b>stable</b> — object key is {@code &lt;prefix&gt;&lt;server-name&gt;.zip}; every
  *       merge overwrites the same object. Simpler, but breaks client-side
  *       HTTP caching since the URL doesn't change on new merges.</li>
@@ -137,9 +141,20 @@ public class S3UploadProvider implements UploadProvider {
     public String upload(File file, String sha1Hex) throws Exception {
         S3Backend s3 = backend();
         String key = resolveKey(sha1Hex);
+        String acl = cfg.isPrivateAcl() ? null : cfg.acl();
 
         long start = System.currentTimeMillis();
-        s3.upload(file, key, cfg.cacheControl(), cfg.isPrivateAcl() ? null : cfg.acl(), ledger.instanceId());
+        if (cfg.isContentAddressed() && ownedByAnotherInstance(s3, key)) {
+            // Another server published the same content under the shared key and its
+            // retention will delete that object some day: use a key of our own.
+            key = instanceKey(sha1Hex);
+        }
+        s3.upload(file, key, cfg.cacheControl(), acl, ledger.instanceId());
+        if (cfg.isContentAddressed() && key.equals(resolveKey(sha1Hex)) && ownedByAnotherInstance(s3, key)) {
+            // Another server uploaded the same content at the same moment and won.
+            key = instanceKey(sha1Hex);
+            s3.upload(file, key, cfg.cacheControl(), acl, ledger.instanceId());
+        }
         long elapsed = System.currentTimeMillis() - start;
         info.accept("S3 uploaded: " + key + " (" + file.length() + " bytes, " + elapsed + "ms)");
 
@@ -168,6 +183,31 @@ public class S3UploadProvider implements UploadProvider {
         String stable = (serverName == null || serverName.isEmpty() || serverName.equalsIgnoreCase("default"))
                 ? "merged-pack.zip" : serverName + "-merged-pack.zip";
         return prefix + stable;
+    }
+
+    /**
+     * The content-addressed key used when the shared one belongs to another instance:
+     * {@code <prefix><sha1>-<first 8 characters of this instance's id>.zip}.
+     */
+    String instanceKey(String sha1Hex) {
+        String prefix = cfg.pathPrefix() == null ? "" : cfg.pathPrefix();
+        String id = ledger.instanceId().replace("-", "");
+        return prefix + sha1Hex + "-" + id.substring(0, Math.min(8, id.length())) + ".zip";
+    }
+
+    /**
+     * @return {@code true} if {@code key} exists and its uploader metadata names another
+     *         PackMerger instance. An object without that metadata (uploaded by an older
+     *         version or another tool) or a failed lookup counts as free to overwrite.
+     */
+    private boolean ownedByAnotherInstance(S3Backend s3, String key) {
+        try {
+            String owner = s3.uploaderOf(key);
+            return owner != null && !owner.isEmpty() && !owner.equals(ledger.instanceId());
+        } catch (Exception e) {
+            debug.accept("[s3] could not read the metadata of " + key + ": " + e.getMessage());
+            return false;
+        }
     }
 
     /** Public URL construction: presigned for private buckets, else public-url-base or endpoint-style. */

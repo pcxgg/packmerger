@@ -27,7 +27,7 @@ class S3UploadProviderTest {
     Path dir;
 
     /** In-memory bucket: key -> uploader instance id ("" for objects without one). */
-    static final class FakeBackend implements S3Backend {
+    static class FakeBackend implements S3Backend {
         final Map<String, String> objects = new LinkedHashMap<>();
         final List<String> uploads = new ArrayList<>();
         final List<String> removed = new ArrayList<>();
@@ -167,6 +167,47 @@ class S3UploadProviderTest {
         assertEquals(List.of(sha(2) + ".zip"),
                 ledger.entries("https://s3.example|bucket").stream().map(S3Ledger.Entry::key).toList(),
                 "the key is no longer this instance's to delete");
+    }
+
+    @Test
+    void sameContentOwnedByAnotherServerGetsAKeyOfItsOwn() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        bucket.objects.put(sha(1) + ".zip", "another-instance");
+        S3Ledger ledger = S3Ledger.load(dir.resolve("l.json"));
+        S3UploadProvider p = provider(cfg("public-read", "content-addressed", 24, 1), ledger, () -> bucket);
+
+        String url = p.upload(pack(), sha(1));
+        String own = p.instanceKey(sha(1));
+        assertNotEquals(sha(1) + ".zip", own);
+        assertTrue(own.startsWith(sha(1) + "-") && own.endsWith(".zip"), own);
+        assertEquals("https://s3.example/bucket/" + own, url);
+        assertEquals("another-instance", bucket.objects.get(sha(1) + ".zip"), "the other server's object is untouched");
+        assertEquals(List.of(own), bucket.uploads);
+    }
+
+    @Test
+    void sharedKeyWithoutOwnerMetadataIsReused() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        bucket.objects.put(sha(1) + ".zip", ""); // uploaded by 1.3.0 or another tool
+        S3UploadProvider p = provider(cfg("public-read", "content-addressed", 24, 1),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        assertEquals("https://s3.example/bucket/" + sha(1) + ".zip", p.upload(pack(), sha(1)));
+    }
+
+    @Test
+    void losingASimultaneousUploadOfTheSameContentSwitchesToAKeyOfItsOwn() throws Exception {
+        FakeBackend bucket = new FakeBackend() {
+            @Override
+            public synchronized void upload(File file, String key, String cc, String acl, String instanceId) {
+                super.upload(file, key, cc, acl, instanceId);
+                if (key.equals(sha(1) + ".zip")) objects.put(key, "another-instance"); // overwritten right after
+            }
+        };
+        S3UploadProvider p = provider(cfg("public-read", "content-addressed", 24, 1),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        String url = p.upload(pack(), sha(1));
+        assertEquals("https://s3.example/bucket/" + p.instanceKey(sha(1)), url);
+        assertEquals(List.of(sha(1) + ".zip", p.instanceKey(sha(1))), bucket.uploads);
     }
 
     @Test
