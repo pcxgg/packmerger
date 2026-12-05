@@ -35,7 +35,16 @@ class PackValidatorTest {
     };
 
     private static PackValidator validator(String mode, String mcVersion) {
+        return validator(mode, mcVersion, null);
+    }
+
+    private static PackValidator validator(String mode, String mcVersion, VanillaAssetIndex vanilla) {
         return new PackValidator(new PackValidator.Settings() {
+            @Override
+            public VanillaAssetIndex vanillaAssets() {
+                return vanilla;
+            }
+
             @Override
             public String packFormatCheckMode() {
                 return mode;
@@ -213,5 +222,23 @@ class PackValidatorTest {
     @Test
     void missingFile_isAnError(@TempDir File tmp) {
         assertEquals(1, validator("warn", "26.3").validate(new File(tmp, "nope.zip")).errors());
+    }
+
+    // ------------------------------------------------------------------ vanilla asset index
+
+    @Test
+    void vanillaIndexReportsMinecraftTyposOnlyWhenPresent(@TempDir File tmp) throws IOException {
+        File pack = zip(tmp, "pack.mcmeta", mcmeta(46),
+                "assets/x/models/block/a.json", "{\"textures\":{\"all\":\"minecraft:block/stone\","
+                        + "\"side\":\"minecraft:block/stnoe\"}}",
+                "assets/x/blockstates/a.json", "{\"variants\":{\"\":{\"model\":\"minecraft:block/cube_al\"}}}");
+        PackValidator.ValidationResult without = validator("off", "1.21.4").validate(pack);
+        assertEquals(0, without.warnings(), without.messages().toString());
+
+        PackValidator.ValidationResult with = validator("off", "1.21.4", VanillaAssetsTest.index()).validate(pack);
+        assertEquals(2, with.warnings(), with.messages().toString());
+        assertTrue(with.messages().stream().anyMatch(m -> m.contains("minecraft:block/stnoe")));
+        assertTrue(with.messages().stream().anyMatch(m -> m.contains("minecraft:block/cube_al")));
+        assertEquals(0, with.errors());
     }
 }

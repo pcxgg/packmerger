@@ -30,12 +30,11 @@ import sh.pcx.packmerger.merge.strategy.FontMergeStrategy;
  *       (only the first provider's glyph is drawn)</li>
  * </ol>
  *
- * <p><strong>Limit of the reference checks:</strong> the validator has no index of the vanilla
- * assets, so it cannot tell a reference to a vanilla texture or model (which is fine) from a
- * broken one in the {@code minecraft} namespace. References into the {@code minecraft} namespace
- * that the merged pack does not ship are therefore assumed to be vanilla and are not reported;
- * only references into other namespaces are checked. A typo in a {@code minecraft:} reference is
- * not caught.</p>
+ * <p><strong>Vanilla references:</strong> with {@code validation.vanilla-assets} on and the
+ * running version's {@link VanillaAssetIndex} built, a reference into the {@code minecraft}
+ * namespace that neither the pack nor the client has is reported like any other. Without the
+ * index (the default, or while it is being built, or offline) such references are assumed to be
+ * vanilla and are not reported, so a typo in a {@code minecraft:} reference is not caught.</p>
  *
  * <p>Issues are categorized as errors (critical, pack may not work) or warnings (non-critical,
  * pack may have visual glitches). Results are logged to console and returned as a
@@ -62,6 +61,14 @@ public class PackValidator {
 
         /** The running Minecraft version, e.g. {@code 26.1.2}. */
         String minecraftVersion();
+
+        /**
+         * The vanilla asset index of the running version ({@code validation.vanilla-assets}),
+         * or {@code null} when it is off or not built (yet).
+         */
+        default VanillaAssetIndex vanillaAssets() {
+            return null;
+        }
     }
 
     /** Where validation findings are logged (the plugin wires this to the console). */
@@ -104,6 +111,11 @@ public class PackValidator {
             @Override
             public String minecraftVersion() {
                 return plugin.getPlatform().minecraftVersion();
+            }
+
+            @Override
+            public VanillaAssetIndex vanillaAssets() {
+                return plugin.currentVanillaAssets();
             }
         }, consoleLog(plugin.getPluginLogger()));
     }
@@ -167,6 +179,7 @@ public class PackValidator {
             return new ValidationResult(0, 1, List.of("Merged pack file does not exist"));
         }
 
+        VanillaAssetIndex vanilla = settings.vanillaAssets();
         try (ZipFile zf = new ZipFile(packFile)) {
             // First pass: collect all file paths in the pack for reference checking later
             Set<String> allPaths = new HashSet<>();
@@ -264,7 +277,7 @@ public class PackValidator {
                                 // Verify the referenced .png texture exists in the pack. A
                                 // minecraft: reference the pack does not ship is assumed to
                                 // be a vanilla texture (see the class comment).
-                                if (!isVanillaNamespace(ref) && !textureExists(allPaths, ref)) {
+                                if (!textureExists(allPaths, ref, vanilla)) {
                                     warnings++;
                                     String msg = "WARNING: Model " + entry.getName() + " references missing texture: " + ref;
                                     messages.add(msg);
@@ -284,7 +297,7 @@ public class PackValidator {
                         String content = new String(is.readAllBytes(), StandardCharsets.UTF_8);
                         JsonObject blockstate = JsonParser.parseString(content).getAsJsonObject();
 
-                        checkBlockstateModels(blockstate, entry.getName(), allPaths, messages);
+                        checkBlockstateModels(blockstate, entry.getName(), allPaths, vanilla, messages);
                     } catch (Exception e) {
                         // JSON syntax errors were already reported in Check 2
                     }
@@ -516,7 +529,7 @@ public class PackValidator {
      * @param textureRef the texture reference string from the model JSON
      * @return {@code true} if the referenced texture file exists
      */
-    private boolean textureExists(Set<String> allPaths, String textureRef) {
+    private static boolean textureExists(Set<String> allPaths, String textureRef, VanillaAssetIndex vanilla) {
         // Parse the "namespace:path" format
         String namespace;
         String path;
@@ -532,7 +545,8 @@ public class PackValidator {
 
         // Construct the expected file path and check both exact and lowercase matches
         String texturePath = "assets/" + namespace + "/textures/" + path + ".png";
-        return allPaths.contains(texturePath) || allPaths.contains(texturePath.toLowerCase());
+        return allPaths.contains(texturePath) || allPaths.contains(texturePath.toLowerCase())
+                || vanillaHas(namespace, texturePath, vanilla);
     }
 
     /**
@@ -545,7 +559,7 @@ public class PackValidator {
      * @param modelRef the model reference string from the blockstate JSON
      * @return {@code true} if the referenced model file exists
      */
-    private boolean modelExists(Set<String> allPaths, String modelRef) {
+    private static boolean modelExists(Set<String> allPaths, String modelRef, VanillaAssetIndex vanilla) {
         String namespace;
         String path;
         if (modelRef.contains(":")) {
@@ -557,8 +571,19 @@ public class PackValidator {
             path = modelRef;
         }
 
+        if (path.startsWith("builtin/")) return true; // builtin/generated, builtin/entity
         String modelPath = "assets/" + namespace + "/models/" + path + ".json";
-        return allPaths.contains(modelPath) || allPaths.contains(modelPath.toLowerCase());
+        return allPaths.contains(modelPath) || allPaths.contains(modelPath.toLowerCase())
+                || vanillaHas(namespace, modelPath, vanilla);
+    }
+
+    /**
+     * A {@code minecraft} file the pack does not ship: with the vanilla index, it exists if
+     * the client has it; without one it is assumed to (see the class comment).
+     */
+    private static boolean vanillaHas(String namespace, String file, VanillaAssetIndex vanilla) {
+        if (!namespace.equals("minecraft")) return false;
+        return vanilla == null || vanilla.contains(file);
     }
 
     /**
@@ -577,11 +602,12 @@ public class PackValidator {
      * @param allPaths   set of all file paths in the pack
      * @param messages   list to append warning messages to
      */
-    private void checkBlockstateModels(JsonObject blockstate, String fileName, Set<String> allPaths, List<String> messages) {
+    private void checkBlockstateModels(JsonObject blockstate, String fileName, Set<String> allPaths,
+                                       VanillaAssetIndex vanilla, List<String> messages) {
         // Handle "variants" format: { "variants": { "facing=north": { "model": "..." } } }
         if (blockstate.has("variants") && blockstate.get("variants").isJsonObject()) {
             for (Map.Entry<String, JsonElement> variant : blockstate.getAsJsonObject("variants").entrySet()) {
-                checkModelRef(variant.getValue(), fileName, allPaths, messages);
+                checkModelRef(variant.getValue(), fileName, allPaths, vanilla, messages);
             }
         }
 
@@ -589,7 +615,7 @@ public class PackValidator {
         if (blockstate.has("multipart") && blockstate.get("multipart").isJsonArray()) {
             for (JsonElement part : blockstate.getAsJsonArray("multipart")) {
                 if (part.isJsonObject() && part.getAsJsonObject().has("apply")) {
-                    checkModelRef(part.getAsJsonObject().get("apply"), fileName, allPaths, messages);
+                    checkModelRef(part.getAsJsonObject().get("apply"), fileName, allPaths, vanilla, messages);
                 }
             }
         }
@@ -606,13 +632,15 @@ public class PackValidator {
      * @param allPaths set of all file paths in the pack
      * @param messages list to append warning messages to
      */
-    private void checkModelRef(JsonElement element, String fileName, Set<String> allPaths, List<String> messages) {
+    private void checkModelRef(JsonElement element, String fileName, Set<String> allPaths, VanillaAssetIndex vanilla,
+                               List<String> messages) {
         if (element.isJsonObject()) {
             JsonObject obj = element.getAsJsonObject();
             if (obj.has("model") && obj.get("model").isJsonPrimitive()) {
                 String modelRef = obj.get("model").getAsString();
-                // A minecraft: model the pack does not ship is assumed to be vanilla.
-                if (!isVanillaNamespace(modelRef) && !modelExists(allPaths, modelRef)) {
+                // A minecraft: model the pack does not ship is checked against the vanilla
+                // index, or assumed to be vanilla without one.
+                if (!modelExists(allPaths, modelRef, vanilla)) {
                     String msg = "WARNING: Blockstate " + fileName + " references missing model: " + modelRef;
                     messages.add(msg);
                     logger.debug("Validation: " + msg);
@@ -621,7 +649,7 @@ public class PackValidator {
         } else if (element.isJsonArray()) {
             // Array of weighted model variants — check each one
             for (JsonElement item : element.getAsJsonArray()) {
-                checkModelRef(item, fileName, allPaths, messages);
+                checkModelRef(item, fileName, allPaths, vanilla, messages);
             }
         }
     }

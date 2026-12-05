@@ -958,12 +958,11 @@ validation:
   # critical files) should also trigger rollback. Most operators want only
   # hard errors to block a ship, so warnings-only packs still go out.
   #
-  # Missing-texture and missing-model warnings only cover references into
-  # your own namespaces. PackMerger has no index of the vanilla assets, so a
-  # "minecraft:" reference that the merged pack does not ship is assumed to be
-  # a vanilla texture/model and is not reported (it used to warn for every
-  # vanilla reference, which made this setting unusable). A typo in a
-  # "minecraft:" reference is therefore not caught.
+  # Missing-texture and missing-model warnings cover references into your own
+  # namespaces. A "minecraft:" reference that the merged pack does not ship is
+  # assumed to be a vanilla texture/model and is not reported, unless
+  # vanilla-assets (below) is on and its index is built: then it is checked
+  # against the files the client really has, so a typo is caught too.
   # Orphan assets (detect-orphans below) are warnings too: with this on, turn
   # detect-orphans off unless you want unused files to block a merge.
   #
@@ -991,6 +990,40 @@ validation:
   # Valid values: any positive integer
   # Default: 20
   orphan-report-limit: 20
+
+  # Index of the vanilla client's assets for the running Minecraft version, so
+  # "minecraft:" references can be checked (by validation after every merge and
+  # by /pm lint) instead of assumed to exist. ADDED in config-version 9.
+  vanilla-assets:
+    # On first use for a Minecraft version, PackMerger reads Mojang's version
+    # manifest, streams that version's client jar from Mojang's servers (about
+    # 30 MB, SHA-1 checked; only the file names and the atlas definitions are
+    # read, nothing is extracted) and caches the index in
+    # cache/vanilla-assets/<version>.idx.gz. This runs in the background; until
+    # it is ready, or when the download fails (no outbound internet), checks
+    # behave as with this off and the console says why. /pm lint and /pm reload
+    # try again.
+    #
+    # Valid values: true, false
+    # Default: false
+    enabled: false
+
+    # Where the version manifest is read from (a mirror of Mojang's format works).
+    #
+    # Default: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+    manifest-url: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
+
+  # /pm lint checks the merged pack for font codepoint collisions, invalid file
+  # names, missing models and textures, textures outside the block/item atlas,
+  # and oversized textures. It runs only when you ask; the report is also
+  # written to output/lint-report.txt. ADDED in config-version 9.
+  lint:
+    # Largest texture width or height, in pixels, before /pm lint reports it.
+    # An animated texture's height (its frame strip) is not checked.
+    #
+    # Valid values: 0 (no check) or any positive integer
+    # Default: 1024
+    max-texture-size: 1024
 
 # =============================================================================
 # Logging

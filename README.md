@@ -25,6 +25,7 @@ A Paper plugin that merges multiple Minecraft resource packs into a single pack,
 - **Merge provenance + `/pm inspect`** — for every output file, record which pack won and every contributor. Surface via `/pm inspect` (summary, per-pack detail, collisions, exportable report) and the plugin API
 - **Validation rollback** — if a new merge trips validation errors, keep the previous pack live instead of shipping broken output to players
 - **`pack_format` guardrail** — warn or error when the merged pack targets a Minecraft version different from the running server's
+- **`/pm lint` and a vanilla asset index** — font codepoint collisions, invalid paths, missing model/texture references, atlas gaps and oversized textures; with `validation.vanilla-assets` on, `minecraft:` references are checked against an index of the running version's client jar (built once, cached, in the background) instead of being assumed to exist
 - **Orphan asset detection** — surface unreferenced textures and sounds so you can trim bloated merged packs
 - **CustomModelData collision warnings** — logs a warning when two packs both claim the same `custom_model_data` predicate so operators get a diagnostic trail instead of a silent drop
 - **In-game priority reordering** — `/pm priority up|down|top|bottom|set <pack>` edits `config.yml` and re-merges live
@@ -301,6 +302,7 @@ All commands require `packmerger.admin` permission (default: op).
 | `/pm reload` | Reload config, re-init upload provider, re-fetch on-reload remote packs, and trigger a merge |
 | `/pm merge` | Re-stage plugin packs, merge and upload, without reloading the config |
 | `/pm validate` | Run validation on the current merged pack (JSON, missing textures/models, orphan assets, pack_format drift) |
+| `/pm lint [page]` | Lint the merged pack: font codepoint collisions, invalid file names, missing models/textures, textures outside the block/item atlas, oversized textures. Chat shows 10 findings per page (`/pm lint 2` pages through the last run); the full report is `output/lint-report.txt` |
 | `/pm status` | Server name, provider, last merge, pack URL, hosting route and verification, last upload result, SHA-1, size, packs, each detected plugin integration and its state, API-registered packs, other plugins hosting their own pack, Bedrock/Floodgate state, log level |
 | `/pm verbose [on\|off]` | Show, or switch, debug logging at runtime (saved as `log-level`) |
 | `/pm fixup` | List settings of ItemsAdder/Oraxen/Nexo that conflict with PackMerger |
@@ -761,6 +763,7 @@ When enabled, a background thread watches the `packs/` folder for file system ev
 - **"Invalid JSON"** — a JSON file has syntax errors. Open it in a JSON validator to find the issue
 - **"Missing texture"** — a model references a texture path that doesn't exist in the merged pack. The texture may be in a pack that was excluded or not added
 - **"Missing model"** — a blockstate references a model that doesn't exist. Same cause as missing textures
+- `minecraft:` references are only checked with `validation.vanilla-assets.enabled: true` (an index of the client jar, downloaded once per Minecraft version from Mojang); without it they are assumed to be vanilla. `/pm lint` runs the wider checks (atlas gaps, font collisions, invalid names, oversized textures)
 - Validation warnings don't prevent the pack from being sent — they indicate potential visual issues in-game
 
 ### Players still see the old pack after a merge — was there a rollback?

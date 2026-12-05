@@ -118,6 +118,9 @@ public class PackMergerBootstrap implements PackMergerApi {
     /** Validates merged pack output for structural correctness. */
     private PackValidator validator;
 
+    /** Builds and caches the vanilla asset index ({@code validation.vanilla-assets}). */
+    private sh.pcx.packmerger.merge.VanillaAssets vanillaAssets;
+
     /** Watches the packs folder for file changes to trigger hot-reload merges. */
     private FileWatcher fileWatcher;
 
@@ -242,7 +245,20 @@ public class PackMergerBootstrap implements PackMergerApi {
 
         // Initialize components in dependency order
         mergeEngine = new PackMergeEngine(this);
+        vanillaAssets = new sh.pcx.packmerger.merge.VanillaAssets(new File(getCacheFolder(), "vanilla-assets"),
+                sh.pcx.packmerger.merge.VanillaAssets.httpFetcher(), new sh.pcx.packmerger.merge.VanillaAssets.Log() {
+                    @Override
+                    public void info(String message) {
+                        logger.info(message);
+                    }
+
+                    @Override
+                    public void warning(String message) {
+                        logger.warning(message);
+                    }
+                });
         validator = new PackValidator(this);
+        ensureVanillaAssets();
         // Surface pack-format registry coverage vs. the running server: a server newer
         // than the registry knows disables the pack_format drift check, which is
         // logged once as a warning rather than left silent.
@@ -1081,6 +1097,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         logger.setLevel(configManager.getLogLevel());
         if (distributor != null) distributor.reloadSettings();
         if (proxyLink != null) proxyLink.reloadSettings();
+        ensureVanillaAssets();
         // Not while an upload or a presigned-URL refresh uses the current provider.
         publishLock.lock();
         try {
@@ -1485,6 +1502,30 @@ public class PackMergerBootstrap implements PackMergerApi {
 
     /** @return the merge engine responsible for combining resource packs */
     public PackMergeEngine getMergeEngine() { return mergeEngine; }
+
+    /**
+     * Starts loading (or building) the vanilla asset index of the running version when
+     * {@code validation.vanilla-assets.enabled} is on. Never blocks.
+     *
+     * @return the future of the attempt, or {@code null} when the feature is off
+     */
+    public CompletableFuture<sh.pcx.packmerger.merge.VanillaAssetIndex> ensureVanillaAssets() {
+        if (vanillaAssets == null || !configManager.isVanillaAssetsEnabled()) return null;
+        return vanillaAssets.ensure(platform.minecraftVersion(), configManager.getVanillaManifestUrl(),
+                task -> platform.scheduler().runAsync(task));
+    }
+
+    /** @return the running version's vanilla asset index when the feature is on and it is built, else {@code null} */
+    public sh.pcx.packmerger.merge.VanillaAssetIndex currentVanillaAssets() {
+        if (vanillaAssets == null || !configManager.isVanillaAssetsEnabled()) return null;
+        return vanillaAssets.current(platform.minecraftVersion());
+    }
+
+    /** @return one line on the vanilla asset index for {@code /pm lint} */
+    public String describeVanillaAssets() {
+        if (!configManager.isVanillaAssetsEnabled()) return "vanilla asset index off (validation.vanilla-assets.enabled)";
+        return vanillaAssets.describe(platform.minecraftVersion());
+    }
 
     /** @return the validator used to check merged pack integrity */
     public PackValidator getValidator() { return validator; }

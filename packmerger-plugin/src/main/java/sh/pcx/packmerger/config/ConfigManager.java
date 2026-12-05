@@ -305,6 +305,19 @@ public class ConfigManager {
     /** How many top-by-size orphan entries to include in the summary report. */
     private int orphanReportLimit;
 
+    /** Mojang's version manifest (the source of the vanilla asset index). */
+    public static final String DEFAULT_VERSION_MANIFEST =
+            "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
+
+    /** {@code validation.vanilla-assets.enabled}. */
+    private boolean vanillaAssetsEnabled;
+
+    /** {@code validation.vanilla-assets.manifest-url}. */
+    private String vanillaManifestUrl = DEFAULT_VERSION_MANIFEST;
+
+    /** {@code validation.lint.max-texture-size} (pixels; 0 disables the check). */
+    private int lintMaxTextureSize = 1024;
+
     /** {@code merge.optimization.minify-json / prune-orphans / store-precompressed}. */
     private sh.pcx.packmerger.merge.OutputOptimizer.Options outputOptimization =
             sh.pcx.packmerger.merge.OutputOptimizer.Options.NONE;
@@ -609,6 +622,10 @@ public class ConfigManager {
         failOnWarnings = config.getBoolean("validation.fail-on-warnings", false);
         detectOrphans = config.getBoolean("validation.detect-orphans", true);
         orphanReportLimit = config.getInt("validation.orphan-report-limit", 20);
+        vanillaAssetsEnabled = config.getBoolean("validation.vanilla-assets.enabled", false);
+        vanillaManifestUrl = config.getString("validation.vanilla-assets.manifest-url", DEFAULT_VERSION_MANIFEST);
+        if (vanillaManifestUrl == null || vanillaManifestUrl.isBlank()) vanillaManifestUrl = DEFAULT_VERSION_MANIFEST;
+        lintMaxTextureSize = Math.max(0, config.getInt("validation.lint.max-texture-size", 1024));
 
         // Logging
         logLevel = config.getString("log-level", "info");
@@ -955,6 +972,15 @@ public class ConfigManager {
 
     /** @return how many top-by-size orphans to include in the summary (default 20) */
     public int getOrphanReportLimit() { return orphanReportLimit; }
+
+    /** @return {@code true} if the vanilla asset index is built and used ({@code validation.vanilla-assets.enabled}) */
+    public boolean isVanillaAssetsEnabled() { return vanillaAssetsEnabled; }
+
+    /** @return the version manifest URL the vanilla asset index is built from */
+    public String getVanillaManifestUrl() { return vanillaManifestUrl; }
+
+    /** @return the largest texture side {@code /pm lint} accepts, in pixels (0 = no check) */
+    public int getLintMaxTextureSize() { return lintMaxTextureSize; }
 
     /** @return the {@code merge.optimization} output passes */
     public sh.pcx.packmerger.merge.OutputOptimizer.Options getOutputOptimization() { return outputOptimization; }

@@ -65,6 +65,7 @@ public class PackMergerCommand {
      *   ├── reload    — reload config and re-merge
      *   ├── merge     — re-stage plugin packs, merge and upload (no config reload)
      *   ├── validate  — validate current merged pack
+ *   ├── lint [page] — lint the merged pack (page: show a page of the last run)
      *   ├── status    — show plugin status
      *   ├── verbose [on|off] — show or toggle debug logging (persisted as log-level)
      *   ├── fixup [itemsadder|oraxen|nexo|dismiss] — hand pack hosting to PackMerger
@@ -91,6 +92,9 @@ public class PackMergerCommand {
                 .then(CommandNode.literal("reload").executes(this::handleReload))
                 .then(CommandNode.literal("merge").executes(this::handleMerge))
                 .then(CommandNode.literal("validate").executes(this::handleValidate))
+                .then(CommandNode.literal("lint")
+                        .executes(ctx -> handleLint(ctx, 0))
+                        .then(CommandNode.integer("page", 1).executes(ctx -> handleLint(ctx, ctx.integer("page")))))
                 .then(CommandNode.literal("status").executes(this::handleStatus))
                 .then(CommandNode.literal("verbose")
                         .executes(this::handleVerboseShow)
@@ -198,6 +202,82 @@ public class PackMergerCommand {
         });
 
         return 1;
+    }
+
+    /** The last {@code /pm lint} report's lines, for {@code /pm lint <page>}. */
+    private volatile List<String> lastLint;
+
+    /**
+     * Handles {@code /pm lint} (runs the linter, page 1) and {@code /pm lint <page>} (a page
+     * of the last run; runs it first when there is none). Runs off the main thread; waits for
+     * the vanilla asset index when {@code validation.vanilla-assets} is on and it is being built.
+     */
+    private int handleLint(CommandInvocation ctx, int page) {
+        CommandSender sender = ctx.sender();
+        MessageManager msg = plugin.getMessageManager();
+        List<String> last = lastLint;
+        if (page > 0 && last != null) {
+            sendPage(sender, last, page, "lint", "/pm lint", lintReportFile());
+            return 1;
+        }
+        File outputFile = plugin.getOutputFile();
+        if (!outputFile.exists()) {
+            plugin.send(sender, msg.getMessage("validate.no-pack"));
+            return 0;
+        }
+        plugin.send(sender, msg.getMessage("lint.starting"));
+        plugin.scheduler().runAsync(() -> {
+            try {
+                var pending = plugin.ensureVanillaAssets();
+                if (pending != null && !pending.isDone()) {
+                    plugin.send(sender, msg.getMessage("lint.waiting-index"));
+                    try {
+                        pending.get(5, java.util.concurrent.TimeUnit.MINUTES);
+                    } catch (Exception e) {
+                        // describeVanillaAssets() says what went wrong; lint without the index.
+                    }
+                }
+                sh.pcx.packmerger.merge.PackLinter linter = new sh.pcx.packmerger.merge.PackLinter(
+                        plugin.getConfigManager().getLintMaxTextureSize(), plugin.currentVanillaAssets());
+                sh.pcx.packmerger.merge.PackLinter.Report report = linter.lint(outputFile);
+                List<String> lines = report.lines();
+                lastLint = lines;
+                File reportFile = lintReportFile();
+                try {
+                    Files.writeString(reportFile.toPath(), String.join(System.lineSeparator(), lines)
+                            + System.lineSeparator(), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    plugin.getPluginLogger().warning("Could not write " + reportFile.getName() + ": " + e.getMessage());
+                }
+                List<String> counts = new java.util.ArrayList<>();
+                report.counts().forEach((c, n) -> counts.add(c.id() + " " + n));
+                plugin.send(sender, msg.getMessage("lint.summary",
+                        "count", String.valueOf(report.findings().size()),
+                        "categories", counts.isEmpty() ? "none" : String.join(", ", counts),
+                        "index", plugin.describeVanillaAssets()));
+                if (!lines.isEmpty()) sendPage(sender, lines, Math.max(1, page), "lint", "/pm lint", reportFile);
+            } catch (Exception e) {
+                plugin.send(sender, msg.getMessage("lint.failed", "error", String.valueOf(e.getMessage())));
+            }
+        });
+        return 1;
+    }
+
+    private File lintReportFile() {
+        return new File(plugin.getOutputFolder(), "lint-report.txt");
+    }
+
+    /** Sends one page of report lines with a footer naming the page command and the report file. */
+    private void sendPage(CommandSender sender, List<String> lines, int page, String kind, String command, File file) {
+        MessageManager msg = plugin.getMessageManager();
+        int p = Paginator.clamp(page, lines.size());
+        for (String line : Paginator.page(lines, p)) {
+            plugin.send(sender, msg.getMessage(kind + ".line", "line", line));
+        }
+        int pages = Paginator.pages(lines.size());
+        plugin.send(sender, msg.getMessage(p < pages ? "report.footer" : "report.footer-last",
+                "page", String.valueOf(p), "pages", String.valueOf(pages), "next", String.valueOf(p + 1),
+                "command", command, "file", file.getName()));
     }
 
     /**

@@ -15,6 +15,15 @@ validate.complete: "<gray>Validation complete: <yellow>{warnings}</yellow> warni
 validate.error-line: "<red>{message}</red>"
 validate.warning-line: "<yellow>{message}</yellow>"
 
+# Lint
+lint.starting: "<yellow>Linting the merged pack...</yellow>"
+lint.waiting-index: "<gray>Waiting for the vanilla asset index to be built (first run for this Minecraft version)...</gray>"
+lint.summary: "<gray>Lint: <white>{count}</white> finding(s) <white>({categories})</white>; {index}</gray>"
+lint.line: "<yellow>{line}</yellow>"
+lint.failed: "<red>Lint failed: {error}</red>"
+report.footer: "<gray>Page {page}/{pages}; next: <white>{command} {next}</white>; full report: output/{file}</gray>"
+report.footer-last: "<gray>Page {page}/{pages}; full report: output/{file}</gray>"
+
 # Status
 status.header: "<gold><bold>PackMerger Status</bold></gold>"
 status.server: "<gray>Server: <white>{server}</white></gray>"
