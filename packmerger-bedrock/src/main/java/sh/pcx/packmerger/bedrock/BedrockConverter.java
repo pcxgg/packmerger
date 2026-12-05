@@ -65,6 +65,8 @@ public final class BedrockConverter {
         Map<String, byte[]> bedrockTextures = new LinkedHashMap<>(); // bedrock path -> bytes
         JsonObject textureData = new JsonObject();                   // item_texture.json texture_data
         Map<String, JsonArray> mappingsByItem = new LinkedHashMap<>(); // base item -> geyser entries
+        KeyAllocator textureKeys = new KeyAllocator();
+        KeyAllocator itemNames = new KeyAllocator();
         int items = 0;
 
         for (Map.Entry<String, byte[]> e : entries.entrySet()) {
@@ -95,7 +97,8 @@ public final class BedrockConverter {
                     continue;
                 }
 
-                String key = sanitize(texRef);
+                // Distinct textures must never share a key: a collision used to drop the second texture.
+                String key = textureKeys.allocate(texPath, texRef);
                 String bedrockTexPath = "textures/items/" + key + ".png";
                 if (!bedrockTextures.containsKey(bedrockTexPath)) {
                     bedrockTextures.put(bedrockTexPath, texBytes);
@@ -105,7 +108,7 @@ public final class BedrockConverter {
                 }
 
                 JsonObject entry = new JsonObject();
-                entry.addProperty("name", sanitize(nsId[0] + "_" + nsId[1]) + "_cmd" + cmd);
+                entry.addProperty("name", itemNames.allocate(baseItem + "#" + cmd, nsId[0] + "_" + nsId[1] + "_cmd" + cmd));
                 entry.addProperty("custom_model_data", cmd);
                 entry.addProperty("icon", key);
                 entry.addProperty("allow_offhand", true);
@@ -359,10 +362,6 @@ public final class BedrockConverter {
     private static String pathOf(String ref) {
         int i = ref.indexOf(':');
         return i >= 0 ? ref.substring(i + 1) : ref;
-    }
-
-    private static String sanitize(String ref) {
-        return ref.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_]", "_");
     }
 
     private static String sanitizeFile(String name) {

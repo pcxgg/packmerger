@@ -119,6 +119,39 @@ class BedrockConverterTest {
                 manifest.getAsJsonObject("header").get("uuid"));
     }
 
+    @Test
+    void sanitisedTextureNamesThatCollide_keepBothTextures(@TempDir Path tmp) throws IOException {
+        Map<String, String> pack = new LinkedHashMap<>();
+        pack.put("assets/minecraft/items/paper.json", """
+                {"model":{"type":"minecraft:range_dispatch","property":"minecraft:custom_model_data",
+                "entries":[{"threshold":1,"model":{"type":"minecraft:model","model":"a:item/one"}},
+                           {"threshold":2,"model":{"type":"minecraft:model","model":"a:item/two"}}]}}""");
+        // "a:b_c" and "a_b:c" both sanitise to "a_b_c".
+        pack.put("assets/a/models/item/one.json", "{\"textures\":{\"layer0\":\"a:b_c\"}}");
+        pack.put("assets/a/models/item/two.json", "{\"textures\":{\"layer0\":\"a_b:c\"}}");
+        Path zip = tmp.resolve("merged.zip");
+        writeZip(zip, pack, Map.of("assets/a/textures/b_c.png", new byte[]{1},
+                "assets/a_b/textures/c.png", new byte[]{2}));
+
+        BedrockConversionResult result =
+                new BedrockConverter(new BedrockConverterOptions("TestPack", false)).convert(zip, tmp.resolve("out"));
+
+        assertEquals(2, result.itemsConverted());
+        assertEquals(2, result.texturesCopied());
+        Map<String, byte[]> mc = readZip(result.mcpackFile());
+        assertArrayEquals(new byte[]{1}, mc.get("textures/items/a_b_c.png"));
+        assertArrayEquals(new byte[]{2}, mc.get("textures/items/a_b_c_2.png"));
+    }
+
+    @Test
+    void keyAllocator_sameSourceSameKey_collisionsGetSuffix() {
+        KeyAllocator keys = new KeyAllocator();
+        assertEquals("a_b_c", keys.allocate("a:b_c"));
+        assertEquals("a_b_c_2", keys.allocate("a_b:c"));
+        assertEquals("a_b_c", keys.allocate("a:b_c"));
+        assertEquals("a_b_c_3", keys.allocate("a.b.c"));
+    }
+
     // --- helpers ---
 
     private static void writeZip(Path zip, Map<String, String> text, Map<String, byte[]> bin) throws IOException {
