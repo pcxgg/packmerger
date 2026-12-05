@@ -84,25 +84,31 @@ test('smoke: /pm status answers on the console', only, async ({ server }) => {
   expect(reply).toContain(`Pack URL: ${packUrl(server)}`);
 });
 
+/** Rewrites config.yml, reloads, and restores (and reloads) it when the test ends. */
+async function withConfig(server: any, cleanup: (fn: () => Promise<void>) => void,
+  edit: (original: string) => string): Promise<void> {
+  const config = `${staged(server).pluginDir}config.yml`;
+  const original = readFileSync(config, 'utf8');
+  const reload = async () => {
+    const mark = server.session.consoleLog.length;
+    await server.execute('pm reload');
+    await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${packUrl(server)}`,
+      { since: mark, timeout: 30_000 });
+  };
+  cleanup(async () => {
+    writeFileSync(config, original);
+    await reload();
+  });
+  const edited = edit(original);
+  expect(edited).not.toBe(original);
+  writeFileSync(config, edited);
+  await reload();
+}
+
 test('smoke: configuration-phase delivery offers the pack before join where the server has the API', only,
   async ({ player, server, cleanup }) => {
-    const config = `${staged(server).pluginDir}config.yml`;
-    const original = readFileSync(config, 'utf8');
-    const block = /^distribution:\n  enabled: true\n/m;
-    expect(block.test(original)).toBe(true);
-    const reload = async () => {
-      const mark = server.session.consoleLog.length;
-      await server.execute('pm reload');
-      await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${packUrl(server)}`,
-        { since: mark, timeout: 30_000 });
-    };
-    cleanup(async () => {
-      writeFileSync(config, original);
-      await reload();
-    });
-    writeFileSync(config, original.replace(block,
+    await withConfig(server, cleanup, (original) => original.replace(/^distribution:\n  enabled: true\n/m,
       'distribution:\n  enabled: true\n  configuration-phase:\n    enabled: true\n    timeout-seconds: 10\n'));
-    await reload();
 
     const status = (await server.execute('pm status')).replace(/§[0-9a-fk-orx]/gi, '');
     if (status.includes('Delivery: at join (configuration phase unavailable on')) {
@@ -138,4 +144,45 @@ test('smoke: configuration-phase delivery offers the pack before join where the 
     // The fixture's join delay is 60 ticks: no second offer after join for a pack already loaded.
     await new Promise((resolve) => setTimeout(resolve, 6_000));
     expect(offers.length).toBe(1);
+  });
+
+test('smoke: /pm apply @a sends the pack again to online players', only, async ({ player, server }) => {
+  const join = await nextOffer(player.bot);
+  player.bot._client.write('resource_pack_receive', { uuid: join.uuid, result: 3 });
+  player.bot._client.write('resource_pack_receive', { uuid: join.uuid, result: 0 });
+  const again = nextOffer(player.bot);
+  await server.execute('pm apply @a');
+  const offer = await again;
+  expect(offer.url).toBe(packUrl(server));
+  expect(offer.hash).toBe(join.hash);
+});
+
+test('smoke: /pm tab-completes subcommands and player names for an operator', only, async ({ player }) => {
+  await player.makeOp();
+  const names = (matches: any[]) => matches.map((m) => (typeof m === 'string' ? m : m.match));
+  const subcommands = names(await player.bot.tabComplete('/pm '));
+  expect(subcommands).toContain('status');
+  expect(subcommands).toContain('apply');
+  expect(names(await player.bot.tabComplete('/pm apply '))).toContain(player.username);
+});
+
+test('smoke: a required pack carries the prompt and declining it kicks with enforce-required', only,
+  async ({ server, createPlayer, cleanup }) => {
+    await withConfig(server, cleanup, (original) => original
+      .replace('  required: false', '  required: true')
+      .replace(/^  prompt-message: (""|'')$/m, '  prompt-message: "<gold>Smoke prompt</gold>"')
+      .replace('  enforce-required:\n    enabled: false', '  enforce-required:\n    enabled: true'));
+    const decliner = await createPlayer();
+    const offer = await new Promise<any>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('no resource pack offer')), 15_000);
+      decliner.bot._client.once('add_resource_pack', (data: any) => { clearTimeout(timer); resolve(data); });
+    });
+    expect(offer.forced).toBe(true);
+    expect(JSON.stringify(offer.promptMessage)).toContain('Smoke prompt');
+    const kicked = new Promise<string>((resolve) =>
+      decliner.bot.once('kicked', (reason: unknown) => resolve(JSON.stringify(reason))));
+    decliner.bot._client.write('resource_pack_receive', { uuid: offer.uuid, result: 1 });
+    await expect(server).toHaveReceivedMessage(
+      `Kicking ${decliner.username}: declined the required resource pack (distribution.enforce-required)`);
+    expect(await kicked).toContain('This server requires its resource pack');
   });
