@@ -56,6 +56,7 @@ import java.nio.file.StandardCopyOption;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -332,6 +333,11 @@ public class PackMergerBootstrap implements PackMergerApi {
         // has enabled (the first tick runs after startup) and off the main thread.
         Bukkit.getGlobalRegionScheduler().run(loader, t ->
                 Bukkit.getAsyncScheduler().runNow(loader, a -> competingHostManager.scan()));
+
+        // Re-sign a published presigned S3 URL before it expires (private buckets).
+        // Cheap when nothing is due: no network unless half the URL's lifetime passed.
+        Bukkit.getAsyncScheduler().runAtFixedRate(loader, t -> refreshPresignedUrl(),
+                1, 1, TimeUnit.MINUTES);
 
         // Start watching for file changes in the packs folder (hot-reload)
         startFileWatcher();
@@ -793,6 +799,50 @@ public class PackMergerBootstrap implements PackMergerApi {
             // PackDistributor self-schedules on each player's region: safe off-thread.
             distributor.onPublished(isNewPack);
             return record;
+        } finally {
+            publishLock.unlock();
+        }
+    }
+
+    /** Set while presigned URL refreshes fail, so the warning is logged once per streak. */
+    private volatile boolean presignRefreshFailing;
+
+    /**
+     * Re-signs the published URL when it is a presigned S3 URL past half its lifetime,
+     * and publishes the new URL for the same pack: joining players get it, and the proxy
+     * relay picks it up (it relays any new URL). Players who already have the pack are
+     * not sent it again. Nothing is uploaded. Runs on the async scheduler every minute.
+     */
+    private void refreshPresignedUrl() {
+        PublishedPack live = publishedPack.get();
+        if (live == null) return;
+        List<S3UploadProvider> candidates = new ArrayList<>();
+        if (uploadProvider instanceof S3UploadProvider s3) candidates.add(s3);
+        for (UploadProvider p : fallbackProviders.values()) {
+            if (p instanceof S3UploadProvider s3) candidates.add(s3);
+        }
+        if (candidates.isEmpty()) return;
+        publishLock.lock();
+        try {
+            PublishedPack current = publishedPack.get();
+            if (current == null) return;
+            for (S3UploadProvider s3 : candidates) {
+                String url = s3.refreshIfDue(current.url(), Instant.now());
+                if (url == null) continue;
+                PublishedPack record = new PublishedPack(url, current.sha1(), current.packId(),
+                        Instant.now(), current.providerGeneration());
+                publishedPack.set(record);
+                presignRefreshFailing = false;
+                logger.upload("Re-signed the presigned S3 URL of the published pack (no re-upload)");
+                if (proxyLink != null) proxyLink.onPublished(record);
+                return;
+            }
+        } catch (Exception e) {
+            if (!presignRefreshFailing) {
+                presignRefreshFailing = true;
+                logger.warning("Could not re-sign the presigned S3 URL of the published pack (" + e.getMessage()
+                        + "); retrying every minute. Players get an expired URL once it runs out.");
+            }
         } finally {
             publishLock.unlock();
         }

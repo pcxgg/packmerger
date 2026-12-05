@@ -8,6 +8,8 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -227,6 +229,51 @@ class S3UploadProviderTest {
                 S3Ledger.load(dir.resolve("l.json")), () -> bucket);
         assertTrue(p.upload(pack(), sha(1)).contains("X-Amz-Expires=" + (7 * 24 * 3600)));
         assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void refreshIntervalIsHalfThePresignedLifetime() {
+        assertEquals(Duration.ofHours(12), S3UploadProvider.refreshInterval(24));
+        assertEquals(Duration.ofMinutes(30), S3UploadProvider.refreshInterval(1));
+        assertEquals(Duration.ofMinutes(30), S3UploadProvider.refreshInterval(0), "at least one hour is signed");
+        assertNull(provider(cfg("public-read", "content-addressed", 24, 0), S3Ledger.load(dir.resolve("l.json")),
+                FakeBackend::new).refreshInterval(), "public URLs never expire");
+    }
+
+    @Test
+    void reSignsThePublishedUrlAfterHalfItsLifetimeWithoutUploading() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = provider(cfg("private", "content-addressed", 24, 0),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        String url = p.upload(pack(), sha(1));
+        Instant now = Instant.now();
+
+        assertNull(p.refreshIfDue(url, now.plus(Duration.ofHours(11))), "still fresh");
+        String refreshed = p.refreshIfDue(url, now.plus(Duration.ofHours(12).plusSeconds(1)));
+        assertNotNull(refreshed);
+        assertNotEquals(url, refreshed);
+        assertTrue(S3UploadProvider.urlPointsAt(refreshed, sha(1) + ".zip"));
+        assertEquals(1, bucket.uploads.size(), "nothing is uploaded again");
+
+        assertNull(p.refreshIfDue(url, now.plus(Duration.ofHours(30))), "the old URL is no longer the latest");
+        assertNull(p.refreshIfDue(refreshed, now.plus(Duration.ofHours(13))), "the new URL is fresh");
+        assertNotNull(p.refreshIfDue(refreshed, now.plus(Duration.ofHours(25))));
+    }
+
+    @Test
+    void doesNotReSignAUrlFromAnotherProviderOrAPublicBucket() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider priv = provider(cfg("private", "content-addressed", 24, 0),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        assertNull(priv.refreshIfDue("https://self-host.example/pack", Instant.now().plus(Duration.ofDays(2))),
+                "nothing uploaded yet");
+        priv.upload(pack(), sha(1));
+        assertNull(priv.refreshIfDue("https://self-host.example/pack", Instant.now().plus(Duration.ofDays(2))));
+
+        S3UploadProvider pub = provider(cfg("public-read", "content-addressed", 24, 0),
+                S3Ledger.load(dir.resolve("l2.json")), () -> bucket);
+        String url = pub.upload(pack(), sha(2));
+        assertNull(pub.refreshIfDue(url, Instant.now().plus(Duration.ofDays(30))));
     }
 
     @Test

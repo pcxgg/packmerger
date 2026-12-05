@@ -4,6 +4,8 @@ import sh.pcx.packmerger.config.ConfigManager;
 import sh.pcx.packmerger.remote.RemotePackManager;
 
 import java.io.File;
+import java.time.Duration;
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -33,7 +35,9 @@ import java.util.function.Supplier;
  *
  * <p>For private buckets, set {@code acl: "private"} and the provider will
  * return a presigned URL instead of a public one, valid for
- * {@code presign-duration-hours} hours (at most seven days). Public buckets return a plain URL
+ * {@code presign-duration-hours} hours (at most seven days). A presigned URL expires,
+ * so the plugin re-signs the published one on a timer ({@link #refreshIfDue}) without
+ * uploading the object again. Public buckets return a plain URL
  * constructed either from {@code public-url-base} (typically a CDN domain
  * pointing at the bucket) or from endpoint + bucket + key.</p>
  *
@@ -65,6 +69,11 @@ public class S3UploadProvider implements UploadProvider {
     private final Consumer<String> debug;
 
     private S3Backend backend;
+
+    /** The object last uploaded, the URL returned for it and when that URL was signed. */
+    private record Signed(String key, String url, Instant signedAt) {}
+
+    private volatile Signed lastSigned;
 
     /**
      * @param cfg            {@code upload.s3}
@@ -171,7 +180,9 @@ public class S3UploadProvider implements UploadProvider {
             }
         }
 
-        return buildPublicUrl(s3, key);
+        String url = buildPublicUrl(s3, key);
+        lastSigned = new Signed(key, url, Instant.now());
+        return url;
     }
 
     /** Resolves the object key based on the configured strategy. */
@@ -231,6 +242,49 @@ public class S3UploadProvider implements UploadProvider {
 
     private int presignHours() {
         return Math.max(1, Math.min(cfg.presignHours(), MAX_PRESIGN_HOURS));
+    }
+
+    // ---------------------------------------------------------------------
+    // Presigned URL refresh
+    // ---------------------------------------------------------------------
+
+    /**
+     * @return how often a presigned URL must be re-signed, or {@code null} when URLs
+     *         never expire (public buckets)
+     */
+    public Duration refreshInterval() {
+        return cfg.isPrivateAcl() ? refreshInterval(presignHours()) : null;
+    }
+
+    /**
+     * Half the presigned lifetime, at least one minute: a player handed the URL just
+     * before a refresh still has the other half to start the download.
+     */
+    static Duration refreshInterval(int presignHours) {
+        Duration half = Duration.ofHours(Math.max(1, presignHours)).dividedBy(2);
+        return half.compareTo(Duration.ofMinutes(1)) < 0 ? Duration.ofMinutes(1) : half;
+    }
+
+    /**
+     * Re-signs {@code publishedUrl} if it is this provider's latest presigned URL and
+     * half its lifetime has passed. The object is not uploaded again.
+     *
+     * @param publishedUrl the URL players are currently offered
+     * @param now          the current time
+     * @return the new URL, or {@code null} if nothing is due (public bucket, the published
+     *         URL came from another provider or an older upload, or it is still fresh)
+     * @throws Exception if signing failed; the next call tries again
+     */
+    public String refreshIfDue(String publishedUrl, Instant now) throws Exception {
+        Duration interval = refreshInterval();
+        Signed signed = lastSigned;
+        if (interval == null || signed == null || publishedUrl == null || !publishedUrl.equals(signed.url())) {
+            return null;
+        }
+        if (now.isBefore(signed.signedAt().plus(interval))) return null;
+        String url = backend().presignGet(signed.key(), presignHours());
+        lastSigned = new Signed(signed.key(), url, now);
+        return url;
     }
 
     // ---------------------------------------------------------------------
