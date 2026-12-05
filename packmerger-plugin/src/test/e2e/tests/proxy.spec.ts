@@ -158,7 +158,10 @@ test('proxy handshake: an acknowledged pack is not sent again; without an acknow
     const unacked = await createPlayer();
     const offer = await nextResourcePackOffer(unacked.bot, 15_000);
     expect(offer.hash).toBe(sha1);
-    await expect(server).toHaveReceivedMessage(
-      `No acknowledgement from the proxy for ${unacked.username} within 60 ticks; sending the pack from this server`,
+    // The first miss per reload is logged at info, later ones at debug: the fixture's default
+    // player joined during the reload above and may already have taken the info line.
+    await expect(server).toHaveReceivedMessage(new RegExp(
+      `No acknowledgement from the proxy for ${unacked.username} within 60 ticks; sending the pack from this server`
+      + `|No proxy acknowledgement for ${unacked.username}; sending the pack`),
       { since: missMark, timeout: 5_000 });
   });
