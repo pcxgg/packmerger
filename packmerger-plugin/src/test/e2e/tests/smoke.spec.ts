@@ -6,10 +6,11 @@ import { fileURLToPath } from 'node:url';
 // Smoke tests for the platforms outside the main 26.3 suite, each run on its own:
 //   ./gradlew :packmerger-plugin:plugwrightTestPaper1214   (Paper 1.21.4, oldest supported line)
 //   ./gradlew :packmerger-plugin:plugwrightTestFolia       (Folia 26.3)
+//   ./gradlew :packmerger-plugin:plugwrightTestSpigot      (Spigot 26.3)
 // See packmerger-plugin/build.gradle. In the 'local' environment these tests are skipped.
 // This file must not import support/pack.ts: that reads the 'local' run directory.
 
-const only = { environments: ['paper1214', 'folia'] };
+const only = { environments: ['paper1214', 'folia', 'spigot'] };
 
 /**
  * Self-host URL of the environment this run is against. The runner does not tell a spec

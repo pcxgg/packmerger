@@ -263,6 +263,8 @@ def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay ->
 // only smoke.spec.ts:
 //   ./gradlew :packmerger-plugin:plugwrightTestPaper1214   Paper 1.21.4, the oldest supported line
 //   ./gradlew :packmerger-plugin:plugwrightTestFolia       Folia 26.3
+//   ./gradlew :packmerger-plugin:plugwrightTestSpigot      Spigot 26.3 (built with BuildTools on
+//       first use, ~3 min, cached under generated/spigot-buildtools; or -PspigotJar=<server jar>)
 def smokePort = (findProperty('e2eSmokePort') ?: '25570') as int
 def smokeRconPort = (findProperty('e2eSmokeRconPort') ?: '25580') as int
 def smokeHttpPort = (findProperty('e2eSmokeHttpPort') ?: '28570') as int
@@ -270,6 +272,10 @@ def foliaPort = (findProperty('e2eFoliaPort') ?: '25575') as int
 def foliaRconPort = (findProperty('e2eFoliaRconPort') ?: '25585') as int
 def foliaHttpPort = (findProperty('e2eFoliaHttpPort') ?: '28575') as int
 def foliaVersion = '26.3'
+def spigotPort = (findProperty('e2eSpigotPort') ?: '25586') as int
+def spigotRconPort = (findProperty('e2eSpigotRconPort') ?: '25596') as int
+def spigotHttpPort = (findProperty('e2eSpigotHttpPort') ?: '28586') as int
+def spigotVersion = '26.3'
 plugwright {
     testsDir.set(file('src/test/e2e'))
     environments { envs ->
@@ -306,6 +312,18 @@ plugwright {
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.folia', 'cache', 'libraries'])
             spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, 0) }
         }
+        // Spigot, staged the same way by stageSpigotServer.
+        envs.create('spigot', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
+            spec.minecraftVersion.set(spigotVersion)
+            spec.includeInMatrix.set(false)
+            spec.acceptEula.set(true)
+            spec.port.set(spigotPort)
+            spec.rconPort.set(spigotRconPort)
+            spec.jvmArgs.set(['-Xmx2G'])
+            spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.spigot', 'cache', 'libraries',
+                                           'bundler'])
+            spec.writeFiles { files -> stageE2eFiles(files, spigotPort, spigotHttpPort, 0) }
+        }
     }
 }
 def foliaRunDir = file('src/test/e2e/generated/folia/run')
@@ -328,6 +346,48 @@ def stageFoliaServer = tasks.register('stageFoliaServer') {
     }
 }
 tasks.matching { it.name == 'plugwrightProvisionFolia' }.configureEach { dependsOn stageFoliaServer }
-tasks.matching { it.name in ['plugwrightTestPaper1214', 'plugwrightTestFolia'] }.configureEach {
+
+def spigotRunDir = file('src/test/e2e/generated/spigot/run')
+def spigotBuildDir = file('src/test/e2e/generated/spigot-buildtools')
+def spigotJarProperty = findProperty('spigotJar')?.toString()
+def stageSpigotServer = tasks.register('stageSpigotServer') {
+    description = 'Builds (BuildTools) or copies a Spigot server jar for the spigot e2e environment'
+    def runDir = spigotRunDir
+    def buildDir = spigotBuildDir
+    def version = spigotVersion
+    def given = spigotJarProperty
+    def javaBin = new File(System.getProperty('java.home'), 'bin/java').absolutePath
+    outputs.upToDateWhen { new File(runDir, 'server.jar').isFile() && new File(runDir, '.spigot').text == version && given == null }
+    doLast {
+        File jar
+        if (given != null) {
+            jar = new File(given)
+        } else {
+            jar = new File(buildDir, "spigot-${version}.jar")
+            if (!jar.isFile()) {
+                buildDir.mkdirs()
+                def tools = new File(buildDir, 'BuildTools.jar')
+                if (!tools.isFile()) {
+                    new URL('https://hub.spigotmc.org/jenkins/job/BuildTools/lastSuccessfulBuild/artifact/target/BuildTools.jar')
+                        .withInputStream { input -> tools.bytes = input.bytes }
+                }
+                logger.lifecycle("Building Spigot ${version} with BuildTools (a few minutes, once)...")
+                def proc = new ProcessBuilder(javaBin, '-jar', tools.name, '--rev', version, '--compile', 'spigot')
+                    .directory(buildDir).redirectErrorStream(true)
+                    .redirectOutput(new File(buildDir, 'buildtools.log')).start()
+                if (proc.waitFor() != 0 || !jar.isFile()) {
+                    throw new GradleException("BuildTools failed; see ${new File(buildDir, 'buildtools.log')}")
+                }
+            }
+        }
+        runDir.mkdirs()
+        new File(runDir, 'server.jar').bytes = jar.bytes
+        new File(runDir, '.minecraft-version').text = version
+        new File(runDir, '.spigot').text = version
+        logger.lifecycle("Staged ${jar.name} for the spigot e2e environment")
+    }
+}
+tasks.matching { it.name == 'plugwrightProvisionSpigot' }.configureEach { dependsOn stageSpigotServer }
+tasks.matching { it.name in ['plugwrightTestPaper1214', 'plugwrightTestFolia', 'plugwrightTestSpigot'] }.configureEach {
     testFiles.set('smoke')
 }
