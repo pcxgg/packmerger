@@ -30,7 +30,7 @@ A Paper plugin that merges multiple Minecraft resource packs into a single pack,
 - **CustomModelData collision warnings** — logs a warning when two packs both claim the same `custom_model_data` predicate so operators get a diagnostic trail instead of a silent drop
 - **In-game priority reordering** — `/pm priority up|down|top|bottom|set <pack>` edits `config.yml` and re-merges live
 - **Profiles / presets** — swap whole pack compositions atomically for seasonal events or A/B tests via `/pm profile switch <name>`
-- **Remote pack sources** — declare HTTPS URLs in config; PackMerger downloads and caches into `packs/.remote-cache/`, honors ETag / Last-Modified, supports bearer + basic auth with env-var substitution
+- **Remote pack sources** — declare HTTPS URLs in config; PackMerger downloads and caches into `packs/.remote-cache/`, honors ETag / Last-Modified, supports bearer + basic auth with env-var substitution; optional refresh schedule (interval or cron, re-merges only when the bytes change) and SHA-256 pin per pack
 - **Discord webhook notifications** — rollbacks, upload failures, hosting problems and (optionally) publishes, templated and rate-limited
 - **Multiple upload providers** — self-hosted HTTP, Polymath, or any S3-compatible object store (AWS S3 / Cloudflare R2 / Backblaze B2) with content-addressed keys, retention, and optional presigned URLs
 - **Bedrock / Geyser conversion** (opt-in, experimental) — converts the merged pack's custom item icons into a Bedrock pack + Geyser custom-item mappings so Bedrock players see the same custom items, with optional auto-deploy into Geyser's folders
