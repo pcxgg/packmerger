@@ -13,6 +13,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,6 +44,9 @@ import java.util.zip.ZipOutputStream;
  *       has no item definition for that item.</li>
  *   <li>Models are resolved along their {@code parent} chain ({@link JavaModels}); the
  *       icon is the {@code layer0} texture.</li>
+ *   <li>Models with {@code elements} and no {@code layer0} become Bedrock geometry plus an
+ *       attachable when {@link GeometryConverter} can do so faithfully (one texture, no UV
+ *       rotation, single-axis element rotation; see there), with the particle texture as icon.</li>
  * </ul>
  * Everything skipped is recorded as a warning.
  *
@@ -102,7 +106,7 @@ public final class BedrockConverter {
         Files.write(mappings, mappingsJson);
 
         return new BedrockConversionResult(mcpack, mappings, run.items, run.textures, run.warnings,
-                version[0] + "." + version[1] + "." + version[2]);
+                version[0] + "." + version[1] + "." + version[2], run.geometriesConverted);
     }
 
     /** State of one conversion. */
@@ -115,9 +119,12 @@ public final class BedrockConverter {
         final Map<String, JsonArray> mappingsByItem = new LinkedHashMap<>(); // java item -> definitions
         final KeyAllocator textureKeys = new KeyAllocator();
         final KeyAllocator identifiers = new KeyAllocator();
+        final KeyAllocator geometryKeys = new KeyAllocator();
+        final Map<String, GeometryConverter.Result> geometries = new HashMap<>();
         final Set<String> emitted = new HashSet<>();
         int items;
         int textures;
+        int geometriesConverted;
 
         Run(Map<String, byte[]> entries) {
             this.entries = entries;
@@ -227,15 +234,45 @@ public final class BedrockConverter {
             if (!emitted.add(source)) return;
 
             JavaModels.Resolved model = models.resolve(modelRef);
-            String texRef = layer0(model, warnings);
-            if (texRef == null) return;
-            String texPath = "assets/" + namespaceOf(texRef) + "/textures/" + pathOf(texRef) + ".png";
-            byte[] texBytes = entries.get(texPath);
-            if (texBytes == null) {
-                warnings.add("texture not found: " + texPath + " (model " + modelRef + " of " + modelId + ")");
-                return;
+            if (model == null) return;
+            String geometryId = null;
+            String geometryTexture = null;
+            String icon;
+            if (model.layer0() == null && model.elements() != null && options.convert3d()) {
+                String geoKey = geometryKeys.allocate(model.ref());
+                geometryId = "geometry." + BEDROCK_NAMESPACE + "." + geoKey;
+                String geoPath = "models/entity/" + BEDROCK_NAMESPACE + "/" + geoKey + ".geo.json";
+                GeometryConverter.Result geo = packFiles.containsKey(geoPath) ? geometries.get(geoPath)
+                        : GeometryConverter.convert(model, geometryId, entries);
+                geometries.put(geoPath, geo);
+                if (geo.failure() != null) {
+                    warnings.add("3D model " + model.ref() + " not converted: " + geo.failure());
+                    return;
+                }
+                if (!packFiles.containsKey(geoPath)) {
+                    packFiles.put(geoPath, GSON.toJson(geo.geometry()).getBytes(StandardCharsets.UTF_8));
+                    geometriesConverted++;
+                    warnings.add("3D model " + model.ref() + " converted; Java display transforms are not,"
+                            + " so its in-hand placement follows Bedrock defaults");
+                }
+                String geoTexPath = texturePath(geo.textureRef());
+                geometryTexture = "textures/items/" + texture(geoTexPath, geo.textureRef(), entries.get(geoTexPath));
+                // Inventory icon: the particle texture if the model has one, else the geometry's texture.
+                String particle = model.textures().get("particle");
+                byte[] particleBytes = particle == null ? null : entries.get(texturePath(particle));
+                icon = particleBytes != null ? texture(texturePath(particle), particle, particleBytes)
+                        : geometryTexture.substring("textures/items/".length());
+            } else {
+                String texRef = layer0(model, warnings);
+                if (texRef == null) return;
+                String texPath = texturePath(texRef);
+                byte[] texBytes = entries.get(texPath);
+                if (texBytes == null) {
+                    warnings.add("texture not found: " + texPath + " (model " + modelRef + " of " + modelId + ")");
+                    return;
+                }
+                icon = texture(texPath, texRef, texBytes);
             }
-            String icon = texture(texPath, texRef, texBytes);
 
             String desired = hint.isEmpty() ? name : name + "_" + hint;
             for (String baseItem : baseItems) {
@@ -250,6 +287,11 @@ public final class BedrockConverter {
                 bedrockOptions.addProperty("allow_offhand", true);
                 if (model.handheld()) bedrockOptions.addProperty("display_handheld", true);
                 def.add("bedrock_options", bedrockOptions);
+                if (geometryId != null) {
+                    String attachable = "attachables/" + BEDROCK_NAMESPACE + "/" + key + ".json";
+                    packFiles.put(attachable, GSON.toJson(attachable(BEDROCK_NAMESPACE + ":" + key, geometryId,
+                            geometryTexture)).getBytes(StandardCharsets.UTF_8));
+                }
                 if (!predicates.isEmpty()) {
                     JsonArray arr = new JsonArray();
                     predicates.forEach(arr::add);
@@ -274,6 +316,39 @@ public final class BedrockConverter {
             }
             return key;
         }
+    }
+
+    /**
+     * An item attachable: renders {@code geometryId} with {@code texture} when the item
+     * {@code identifier} is held. Geyser pairs it with the custom item by identifier.
+     */
+    static JsonObject attachable(String identifier, String geometryId, String texture) {
+        JsonObject materials = new JsonObject();
+        materials.addProperty("default", "entity_alphatest");
+        materials.addProperty("enchanted", "entity_alphatest_glint");
+        JsonObject textures = new JsonObject();
+        textures.addProperty("default", texture);
+        textures.addProperty("enchanted", "textures/misc/enchanted_item_glint");
+        JsonObject geometry = new JsonObject();
+        geometry.addProperty("default", geometryId);
+        JsonArray controllers = new JsonArray();
+        controllers.add("controller.render.item_default");
+        JsonObject description = new JsonObject();
+        description.addProperty("identifier", identifier);
+        description.add("materials", materials);
+        description.add("textures", textures);
+        description.add("geometry", geometry);
+        description.add("render_controllers", controllers);
+        JsonObject body = new JsonObject();
+        body.add("description", description);
+        JsonObject root = new JsonObject();
+        root.addProperty("format_version", "1.10.0");
+        root.add("minecraft:attachable", body);
+        return root;
+    }
+
+    static String texturePath(String texRef) {
+        return "assets/" + namespaceOf(texRef) + "/textures/" + pathOf(texRef) + ".png";
     }
 
     // ------------------------------------------------------------------ parsing

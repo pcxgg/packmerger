@@ -13,6 +13,7 @@ import java.util.List;
  * @param warnings            items/models skipped or otherwise notable (e.g. 3D models, unresolved textures)
  * @param manifestVersion     the {@code .mcpack} manifest version, derived from its content (e.g.
  *                            {@code "1.4821.903"}), or {@code null} if nothing was produced
+ * @param geometriesConverted number of 3D Java models converted to Bedrock geometry
  */
 public record BedrockConversionResult(
         Path mcpackFile,
@@ -20,7 +21,13 @@ public record BedrockConversionResult(
         int itemsConverted,
         int texturesCopied,
         List<String> warnings,
-        String manifestVersion) {
+        String manifestVersion,
+        int geometriesConverted) {
+
+    public BedrockConversionResult(Path mcpackFile, Path geyserMappingsFile, int itemsConverted, int texturesCopied,
+                                   List<String> warnings, String manifestVersion) {
+        this(mcpackFile, geyserMappingsFile, itemsConverted, texturesCopied, warnings, manifestVersion, 0);
+    }
 
     public boolean producedAnything() {
         return mcpackFile != null && itemsConverted > 0;

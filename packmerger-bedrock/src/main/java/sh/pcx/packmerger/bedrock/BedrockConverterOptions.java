@@ -17,9 +17,11 @@ import java.util.Map;
  *                               under each of these items
  * @param itemModelBaseItemOverrides per item model ({@code nexo:ruby}), the Java items to map it under
  *                               instead of {@link #itemModelBaseItems}
+ * @param convert3d              convert 3D models (elements, no {@code layer0}) to Bedrock geometry
+ *                               and attachables where that is faithful; otherwise they are skipped
  */
 public record BedrockConverterOptions(String packName, boolean debug, List<String> itemModelBaseItems,
-                                      Map<String, List<String>> itemModelBaseItemOverrides) {
+                                      Map<String, List<String>> itemModelBaseItemOverrides, boolean convert3d) {
 
     /** The Java item custom item models are mapped under when nothing else is configured. */
     public static final List<String> DEFAULT_ITEM_MODEL_BASE_ITEMS = List.of("minecraft:paper");
@@ -33,7 +35,12 @@ public record BedrockConverterOptions(String packName, boolean debug, List<Strin
     }
 
     public BedrockConverterOptions(String packName, boolean debug) {
-        this(packName, debug, null, null);
+        this(packName, debug, null, null, true);
+    }
+
+    public BedrockConverterOptions(String packName, boolean debug, List<String> itemModelBaseItems,
+                                   Map<String, List<String>> itemModelBaseItemOverrides) {
+        this(packName, debug, itemModelBaseItems, itemModelBaseItemOverrides, true);
     }
 
     /** @return the Java items to map the item model {@code modelId} under */
