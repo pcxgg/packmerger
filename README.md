@@ -302,6 +302,7 @@ All commands require `packmerger.admin` permission (default: op).
 | `/pm reload` | Reload config, re-init upload provider, re-fetch on-reload remote packs, and trigger a merge |
 | `/pm merge` | Re-stage plugin packs, merge and upload, without reloading the config |
 | `/pm validate` | Run validation on the current merged pack (JSON, missing textures/models, orphan assets, pack_format drift) |
+| `/pm diff [page]` | Files added, removed and changed (with sizes) and the zip size change between the merged pack and the previous published pack of other content. 10 lines per page in chat; the full report is `output/last-diff-report.txt`. PackMerger remembers the last 10 published packs' file lists in `cache/published-manifests/` |
 | `/pm lint [page]` | Lint the merged pack: font codepoint collisions, invalid file names, missing models/textures, textures outside the block/item atlas, oversized textures. Chat shows 10 findings per page (`/pm lint 2` pages through the last run); the full report is `output/lint-report.txt` |
 | `/pm status` | Server name, provider, last merge, pack URL, hosting route and verification, last upload result, SHA-1, size, packs, each detected plugin integration and its state, API-registered packs, other plugins hosting their own pack, Bedrock/Floodgate state, log level |
 | `/pm verbose [on\|off]` | Show, or switch, debug logging at runtime (saved as `log-level`) |

@@ -66,6 +66,7 @@ public class PackMergerCommand {
      *   ├── merge     — re-stage plugin packs, merge and upload (no config reload)
      *   ├── validate  — validate current merged pack
  *   ├── lint [page] — lint the merged pack (page: show a page of the last run)
+ *   ├── diff [page] — the merged pack against the previous published pack
      *   ├── status    — show plugin status
      *   ├── verbose [on|off] — show or toggle debug logging (persisted as log-level)
      *   ├── fixup [itemsadder|oraxen|nexo|dismiss] — hand pack hosting to PackMerger
@@ -92,6 +93,9 @@ public class PackMergerCommand {
                 .then(CommandNode.literal("reload").executes(this::handleReload))
                 .then(CommandNode.literal("merge").executes(this::handleMerge))
                 .then(CommandNode.literal("validate").executes(this::handleValidate))
+                .then(CommandNode.literal("diff")
+                        .executes(ctx -> handleDiff(ctx, 0))
+                        .then(CommandNode.integer("page", 1).executes(ctx -> handleDiff(ctx, ctx.integer("page")))))
                 .then(CommandNode.literal("lint")
                         .executes(ctx -> handleLint(ctx, 0))
                         .then(CommandNode.integer("page", 1).executes(ctx -> handleLint(ctx, ctx.integer("page")))))
@@ -261,6 +265,67 @@ public class PackMergerCommand {
             }
         });
         return 1;
+    }
+
+    /** The last {@code /pm diff} lines, for {@code /pm diff <page>}. */
+    private volatile List<String> lastDiff;
+
+    /**
+     * Handles {@code /pm diff} and {@code /pm diff <page>}: the current merged pack against
+     * the newest published pack with other content (files added, removed and changed, and
+     * the size change), in chat and in {@code output/last-diff-report.txt}.
+     */
+    private int handleDiff(CommandInvocation ctx, int page) {
+        CommandSender sender = ctx.sender();
+        MessageManager msg = plugin.getMessageManager();
+        List<String> last = lastDiff;
+        if (page > 0 && last != null) {
+            sendPage(sender, last, page, "diff", "/pm diff", diffReportFile());
+            return 1;
+        }
+        File outputFile = plugin.getOutputFile();
+        if (!outputFile.exists()) {
+            plugin.send(sender, msg.getMessage("validate.no-pack"));
+            return 0;
+        }
+        plugin.scheduler().runAsync(() -> {
+            try {
+                String sha1 = sh.pcx.packmerger.merge.PackFiles.sha1Hex(outputFile);
+                var current = sh.pcx.packmerger.merge.PackManifest.of(outputFile, sha1, java.time.Instant.now());
+                var base = plugin.getPublishedManifests().latestOtherThan(sha1);
+                if (base == null) {
+                    plugin.send(sender, msg.getMessage("diff.no-previous"));
+                    return;
+                }
+                sh.pcx.packmerger.merge.PackDiff diff = sh.pcx.packmerger.merge.PackDiff.of(base, current);
+                String live = plugin.getCurrentPackSha1Hex();
+                String against = base.sha1Hex().substring(0, 8) + ", published " + clock(base.publishedAt());
+                String what = sha1.equalsIgnoreCase(live == null ? "" : live) ? "the live pack" : "the merged pack (not published)";
+                List<String> lines = new java.util.ArrayList<>();
+                lines.add("diff of " + what + " " + sha1.substring(0, 8) + " against " + against);
+                lines.add(diff.summary());
+                lines.addAll(diff.lines());
+                List<String> body = diff.lines();
+                lastDiff = body;
+                File reportFile = diffReportFile();
+                try {
+                    Files.writeString(reportFile.toPath(), String.join(System.lineSeparator(), lines)
+                            + System.lineSeparator(), StandardCharsets.UTF_8);
+                } catch (Exception e) {
+                    plugin.getPluginLogger().warning("Could not write " + reportFile.getName() + ": " + e.getMessage());
+                }
+                plugin.send(sender, msg.getMessage("diff.summary", "what", what, "against", against,
+                        "summary", diff.summary()));
+                if (!body.isEmpty()) sendPage(sender, body, Math.max(1, page), "diff", "/pm diff", reportFile);
+            } catch (Exception e) {
+                plugin.send(sender, msg.getMessage("diff.failed", "error", String.valueOf(e.getMessage())));
+            }
+        });
+        return 1;
+    }
+
+    private File diffReportFile() {
+        return new File(plugin.getOutputFolder(), "last-diff-report.txt");
     }
 
     private File lintReportFile() {

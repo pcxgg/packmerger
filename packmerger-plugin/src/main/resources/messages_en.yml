@@ -21,6 +21,10 @@ lint.waiting-index: "<gray>Waiting for the vanilla asset index to be built (firs
 lint.summary: "<gray>Lint: <white>{count}</white> finding(s) <white>({categories})</white>; {index}</gray>"
 lint.line: "<yellow>{line}</yellow>"
 lint.failed: "<red>Lint failed: {error}</red>"
+diff.no-previous: "<gray>No earlier published pack with other content to compare with yet (PackMerger remembers packs it publishes from 1.4 on).</gray>"
+diff.summary: "<gray>Diff of {what} against {against}: <white>{summary}</white></gray>"
+diff.line: "<white>{line}</white>"
+diff.failed: "<red>Diff failed: {error}</red>"
 report.footer: "<gray>Page {page}/{pages}; next: <white>{command} {next}</white>; full report: output/{file}</gray>"
 report.footer-last: "<gray>Page {page}/{pages}; full report: output/{file}</gray>"
 

@@ -118,6 +118,9 @@ public class PackMergerBootstrap implements PackMergerApi {
     /** Validates merged pack output for structural correctness. */
     private PackValidator validator;
 
+    /** Manifests of the last published packs ({@code cache/published-manifests}, {@code /pm diff}). */
+    private sh.pcx.packmerger.merge.PublishedManifests publishedManifests;
+
     /** Builds and caches the vanilla asset index ({@code validation.vanilla-assets}). */
     private sh.pcx.packmerger.merge.VanillaAssets vanillaAssets;
 
@@ -258,6 +261,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                     }
                 });
         validator = new PackValidator(this);
+        publishedManifests = new sh.pcx.packmerger.merge.PublishedManifests(new File(getCacheFolder(), "published-manifests"));
         ensureVanillaAssets();
         // Surface pack-format registry coverage vs. the running server: a server newer
         // than the registry knows disables the pack_format drift check, which is
@@ -833,6 +837,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                     Instant.now(), generation, variants);
             publishedPack.set(record);
             inFlightUrls.clear();
+            recordPublishedManifest(file, hashHex, record.publishedAt());
 
             boolean isNewPack = !record.sameContentAs(previous);
             logger.upload((republish ? "Pack re-published: " : "Pack uploaded successfully: ") + url);
@@ -848,6 +853,18 @@ public class PackMergerBootstrap implements PackMergerApi {
             publishLock.unlock();
         }
     }
+
+    /** Remembers what each published pack contained, for {@code /pm diff}. */
+    private void recordPublishedManifest(File file, String sha1Hex, Instant at) {
+        try {
+            publishedManifests.record(sh.pcx.packmerger.merge.PackManifest.of(file, sha1Hex, at));
+        } catch (IOException | RuntimeException e) {
+            logger.debug("Could not record the published pack's manifest for /pm diff: " + e.getMessage());
+        }
+    }
+
+    /** @return the manifests of recently published packs ({@code /pm diff}) */
+    public sh.pcx.packmerger.merge.PublishedManifests getPublishedManifests() { return publishedManifests; }
 
     /** Variant URLs uploaded by a publish in progress (protected from S3 retention until it ends). */
     private final java.util.Set<String> inFlightUrls = java.util.concurrent.ConcurrentHashMap.newKeySet();
