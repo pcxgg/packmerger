@@ -62,4 +62,9 @@ class PolymathMultipartTest {
         assertThrows(java.io.FileNotFoundException.class,
                 () -> PolymathUploadProvider.multipartBody("s", "i", dir.resolve("absent.zip")));
     }
+
+    @Test
+    void variantsGoUpUnderAnIdOfTheirOwn() {
+        assertEquals("lobby-legacy", PolymathUploadProvider.variantId("lobby", "legacy"));
+    }
 }

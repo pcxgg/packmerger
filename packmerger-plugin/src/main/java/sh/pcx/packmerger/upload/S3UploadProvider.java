@@ -6,8 +6,12 @@ import sh.pcx.packmerger.remote.RemotePackManager;
 import java.io.File;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collection;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -63,34 +67,39 @@ public class S3UploadProvider implements UploadProvider {
     private final String serverName;
     private final BackendFactory backendFactory;
     private final S3Ledger ledger;
-    private final Supplier<String> publishedUrl;
+    private final Supplier<? extends Collection<String>> publishedUrls;
     private final Consumer<String> info;
     private final Consumer<String> warning;
     private final Consumer<String> debug;
 
     private S3Backend backend;
 
-    /** The object last uploaded, the URL returned for it and when that URL was signed. */
+    /** An object uploaded, the URL returned for it and when that URL was signed. */
     private record Signed(String key, String url, Instant signedAt) {}
 
-    private volatile Signed lastSigned;
+    /** How many recent uploads keep a re-signable URL (a pack and its variants, a few times over). */
+    private static final int SIGNED_KEPT = 64;
+
+    /** URL handed out -> the object behind it, for the recent uploads (oldest first). */
+    private final Map<String, Signed> signed = new LinkedHashMap<>();
 
     /**
      * @param cfg            {@code upload.s3}
      * @param serverName     this server's name (stable key strategy)
      * @param backendFactory creates the SDK-backed backend on first use
      * @param ledger         record of this instance's uploads
-     * @param publishedUrl   supplies the URL of the currently published pack (never deleted), or {@code null}
+     * @param publishedUrls  supplies the URLs players are offered now, or being published (the
+     *                       pack and its per-client-version variants; never deleted)
      * @throws IllegalStateException if the endpoint, bucket or credentials are missing
      */
     public S3UploadProvider(ConfigManager.S3Config cfg, String serverName, BackendFactory backendFactory,
-                            S3Ledger ledger, Supplier<String> publishedUrl,
+                            S3Ledger ledger, Supplier<? extends Collection<String>> publishedUrls,
                             Consumer<String> info, Consumer<String> warning, Consumer<String> debug) {
         this.cfg = cfg;
         this.serverName = serverName;
         this.backendFactory = backendFactory;
         this.ledger = ledger;
-        this.publishedUrl = publishedUrl;
+        this.publishedUrls = publishedUrls;
         this.info = info;
         this.warning = warning;
         this.debug = debug;
@@ -148,8 +157,21 @@ public class S3UploadProvider implements UploadProvider {
 
     @Override
     public String upload(File file, String sha1Hex) throws Exception {
+        return upload(file, sha1Hex, null);
+    }
+
+    /**
+     * A variant is content-addressed like the pack; with the stable key strategy it gets a
+     * stable key of its own ({@code <server>-merged-pack-<variant>.zip}).
+     */
+    @Override
+    public String uploadVariant(File file, String sha1Hex, String variant) throws Exception {
+        return upload(file, sha1Hex, variant);
+    }
+
+    private String upload(File file, String sha1Hex, String variant) throws Exception {
         S3Backend s3 = backend();
-        String key = resolveKey(sha1Hex);
+        String key = resolveKey(sha1Hex, variant);
         String acl = cfg.isPrivateAcl() ? null : cfg.acl();
 
         long start = System.currentTimeMillis();
@@ -181,19 +203,33 @@ public class S3UploadProvider implements UploadProvider {
         }
 
         String url = buildPublicUrl(s3, key);
-        lastSigned = new Signed(key, url, Instant.now());
+        remember(new Signed(key, url, Instant.now()));
         return url;
     }
 
     /** Resolves the object key based on the configured strategy. */
     String resolveKey(String sha1Hex) {
+        return resolveKey(sha1Hex, null);
+    }
+
+    /** Resolves the object key of the pack ({@code variant == null}) or one of its variants. */
+    String resolveKey(String sha1Hex, String variant) {
         String prefix = cfg.pathPrefix() == null ? "" : cfg.pathPrefix();
         if (cfg.isContentAddressed()) {
             return prefix + sha1Hex + ".zip";
         }
         String stable = (serverName == null || serverName.isEmpty() || serverName.equalsIgnoreCase("default"))
-                ? "merged-pack.zip" : serverName + "-merged-pack.zip";
-        return prefix + stable;
+                ? "merged-pack" : serverName + "-merged-pack";
+        return prefix + stable + (variant == null ? "" : "-" + variant) + ".zip";
+    }
+
+    private synchronized void remember(Signed s) {
+        signed.put(s.url(), s);
+        Iterator<String> oldest = signed.keySet().iterator();
+        while (signed.size() > SIGNED_KEPT && oldest.hasNext()) {
+            oldest.next();
+            oldest.remove();
+        }
     }
 
     /**
@@ -277,13 +313,18 @@ public class S3UploadProvider implements UploadProvider {
      */
     public String refreshIfDue(String publishedUrl, Instant now) throws Exception {
         Duration interval = refreshInterval();
-        Signed signed = lastSigned;
-        if (interval == null || signed == null || publishedUrl == null || !publishedUrl.equals(signed.url())) {
-            return null;
+        if (interval == null || publishedUrl == null) return null;
+        Signed found;
+        synchronized (this) {
+            found = signed.get(publishedUrl);
         }
-        if (now.isBefore(signed.signedAt().plus(interval))) return null;
-        String url = backend().presignGet(signed.key(), presignHours());
-        lastSigned = new Signed(signed.key(), url, now);
+        if (found == null) return null;
+        if (now.isBefore(found.signedAt().plus(interval))) return null;
+        String url = backend().presignGet(found.key(), presignHours());
+        synchronized (this) {
+            signed.remove(publishedUrl);
+        }
+        remember(new Signed(found.key(), url, now));
         return url;
     }
 
@@ -297,19 +338,22 @@ public class S3UploadProvider implements UploadProvider {
 
     /**
      * Deletes this instance's older content-addressed objects so only the N most
-     * recent remain. Never deletes {@code keepKey} (just uploaded) or the object behind
-     * the currently published URL, and never an object whose uploader metadata names
+     * recent remain. Never deletes {@code keepKey} (just uploaded) or an object behind
+     * a published URL (the pack's or a variant's, also those of a publish in progress), and never an object whose uploader metadata names
      * another instance (it re-uploaded the same content; the key is then dropped from
      * this instance's ledger instead).
      */
     private void enforceRetention(S3Backend s3, String keepKey) throws Exception {
         Set<String> protectedKeys = new HashSet<>();
         protectedKeys.add(keepKey);
-        String live = publishedUrl.get();
+        Collection<String> live = publishedUrls.get();
         List<S3Ledger.Entry> uploaded = ledger.entries(scope());
         if (live != null) {
-            for (S3Ledger.Entry e : uploaded) {
-                if (urlPointsAt(live, e.key())) protectedKeys.add(e.key());
+            for (String url : live) {
+                if (url == null) continue;
+                for (S3Ledger.Entry e : uploaded) {
+                    if (urlPointsAt(url, e.key())) protectedKeys.add(e.key());
+                }
             }
         }
 

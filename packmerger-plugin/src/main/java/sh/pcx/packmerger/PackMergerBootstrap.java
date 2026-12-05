@@ -451,9 +451,15 @@ public class PackMergerBootstrap implements PackMergerApi {
                 runtime.ensureRuntimeLibraries();
             }
             return sh.pcx.packmerger.upload.S3Backends.minio(cfg);
-        }, s3Ledger(), this::getCurrentPackUrl, logger::upload, logger::warning, logger::debug);
+        }, s3Ledger(), this::liveUrls, logger::upload, logger::warning, logger::debug);
         CompletableFuture.runAsync(provider::prepare);
         return provider;
+    }
+
+    /** The URLs players are offered now: never deleted by S3 retention. */
+    private List<String> liveUrls() {
+        String url = getCurrentPackUrl();
+        return url == null ? List.of() : List.of(url);
     }
 
     /** The record of this instance's S3 uploads ({@code cache/s3-uploads.json}), loaded once. */

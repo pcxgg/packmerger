@@ -111,6 +111,9 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
     /** Pack served before the current one; its snapshot is kept for in-flight downloads. */
     private final AtomicReference<PackHttpHandler.ServedPack> previous = new AtomicReference<>();
 
+    /** Per-client-version variants, served at {@code ?variant=<sha1>}. */
+    private final SelfHostVariants variants = new SelfHostVariants();
+
     /** Download limiter; {@code null} = unlimited. */
     private volatile Semaphore rateLimiter;
 
@@ -172,8 +175,13 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
         }
     }
 
-    /** The pack a request gets: the pending one when it carries its token, else the current one. */
+    /**
+     * The pack a request gets: a variant when it names one ({@code ?variant=<sha1>}), the
+     * pending one when it carries its token, else the current one.
+     */
     private PackHttpHandler.ServedPack packFor(String rawQuery) {
+        PackHttpHandler.ServedPack variant = variants.find(SelfHostVariants.variantParam(rawQuery));
+        if (variant != null) return variant;
         Pending p = pending.get();
         if (p != null && rawQuery != null) {
             for (String param : rawQuery.split("&")) {
@@ -316,6 +324,25 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
         return r.url();
     }
 
+    /**
+     * Snapshots a per-client-version variant and serves it right away at
+     * {@code <pack URL>?variant=<sha1>}, next to the pack (nobody is offered that URL before
+     * the record naming it is published).
+     */
+    @Override
+    public String uploadVariant(File file, String sha1Hex, String variant) throws Exception {
+        if (server == null) {
+            throw new IOException("the self-host HTTP server is not running (port " + boundPort
+                    + " could not be bound); refusing to advertise a dead URL");
+        }
+        File snapshot = snapshot(file, sha1Hex);
+        PackHttpHandler.ServedPack main = current.get();
+        variants.add(main == null ? null : main.sha1Hex(), new PackHttpHandler.ServedPack(snapshot, sha1Hex));
+        SelfHostAddress.Resolution r = resolution;
+        if (r == null) r = resolveUrl();
+        return SelfHostVariants.withVariant(r.url(), sha1Hex);
+    }
+
     /** Self-host's upload is a local snapshot: trying it again would not help. */
     @Override
     public boolean retryable() {
@@ -329,6 +356,11 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
         if (p == null) return;
         PackHttpHandler.ServedPack served = p.pack();
         PackHttpHandler.ServedPack old = current.getAndSet(served);
+        // Variants of the pack served now (uploaded after this commit) and of the one before.
+        Set<String> keep = new java.util.HashSet<>();
+        keep.add(served.sha1Hex());
+        if (old != null) keep.add(old.sha1Hex());
+        variants.retainGroups(keep);
         if (old != null && !old.file().equals(served.file())) {
             PackHttpHandler.ServedPack older = previous.getAndSet(old);
             if (older != null && !older.file().equals(served.file()) && !older.file().equals(old.file())) {
@@ -473,6 +505,7 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
             if (cur != null && f.equals(cur.file())) continue;
             if (prev != null && f.equals(prev.file())) continue;
             if (staged != null && f.equals(staged.pack().file())) continue;
+            if (variants.holds(f)) continue;
             if (f.getName().endsWith(".tmp")) continue;
             deleteQuietly(f);
         }

@@ -65,6 +65,16 @@ public class PolymathUploadProvider implements UploadProvider {
      */
     @Override
     public String upload(File file, String sha1Hex) throws Exception {
+        return uploadAs(file, null);
+    }
+
+    /** Polymath keeps one pack per id: a variant goes up under {@code <id>-<variant>}. */
+    @Override
+    public String uploadVariant(File file, String sha1Hex, String variant) throws Exception {
+        return uploadAs(file, variant);
+    }
+
+    private String uploadAs(File file, String variant) throws Exception {
         ConfigManager config = plugin.getConfigManager();
 
         String serverUrl = config.getPolymathServer();
@@ -81,6 +91,7 @@ public class PolymathUploadProvider implements UploadProvider {
         if (id == null || id.isEmpty()) {
             id = config.getServerName();
         }
+        if (variant != null) id = variantId(id, variant);
 
         // Prepend https:// if no protocol was specified
         if (!serverUrl.startsWith("http://") && !serverUrl.startsWith("https://")) {
@@ -144,6 +155,11 @@ public class PolymathUploadProvider implements UploadProvider {
 
         logger.upload("Successfully uploaded to Polymath: " + downloadUrl);
         return downloadUrl;
+    }
+
+    /** @return the Polymath id a variant is uploaded under */
+    static String variantId(String id, String variant) {
+        return id + "-" + variant;
     }
 
     /** Boundary string used to delimit multipart form fields. */

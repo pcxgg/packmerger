@@ -36,4 +36,17 @@ public interface UploadProvider {
      * @throws Exception if the upload fails for any reason (network, auth, disk, etc.)
      */
     String upload(File file, String sha1Hex) throws Exception;
+
+    /**
+     * Uploads a per-client-version variant of the pack being published
+     * ({@code distribution.variants}) and returns its own download URL. It must not
+     * replace the pack itself (or another variant): both are offered at the same time.
+     *
+     * <p>The default suits providers whose URL is already per content.</p>
+     *
+     * @param variant the band's name from the config (letters, digits, {@code -} and {@code _})
+     */
+    default String uploadVariant(File file, String sha1Hex, String variant) throws Exception {
+        return upload(file, sha1Hex);
+    }
 }

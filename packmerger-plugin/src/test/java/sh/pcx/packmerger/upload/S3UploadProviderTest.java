@@ -67,7 +67,16 @@ class S3UploadProviderTest {
     private final List<String> warnings = new ArrayList<>();
 
     private S3UploadProvider provider(ConfigManager.S3Config cfg, S3Ledger ledger, S3UploadProvider.BackendFactory f) {
-        return new S3UploadProvider(cfg, "lobby", f, ledger, published::get, m -> {}, warnings::add, m -> {});
+        return new S3UploadProvider(cfg, "lobby", f, ledger, this::live, m -> {}, warnings::add, m -> {});
+    }
+
+    /** What the bootstrap hands the provider: the published URL plus any variant URLs. */
+    private final List<String> variantUrls = new ArrayList<>();
+
+    private List<String> live() {
+        List<String> urls = new ArrayList<>(variantUrls);
+        if (published.get() != null) urls.add(published.get());
+        return urls;
     }
 
     private File pack() throws IOException {
@@ -153,6 +162,52 @@ class S3UploadProviderTest {
         p.upload(pack(), sha(3));
         assertFalse(bucket.removed.contains(sha(1) + ".zip"), "the published object survives");
         assertTrue(bucket.removed.contains(sha(2) + ".zip"));
+    }
+
+    @Test
+    void retentionNeverDeletesAPublishedVariant() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = provider(cfg("private", "content-addressed", 24, 1),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        published.set(p.upload(pack(), sha(1)));
+        Thread.sleep(2);
+        variantUrls.add(p.uploadVariant(pack(), sha(2), "legacy"));
+        Thread.sleep(2);
+        p.upload(pack(), sha(3));
+        Thread.sleep(2);
+        p.upload(pack(), sha(4));
+        assertFalse(bucket.removed.contains(sha(1) + ".zip"), "the published pack survives");
+        assertFalse(bucket.removed.contains(sha(2) + ".zip"), "the published variant survives");
+        assertTrue(bucket.removed.contains(sha(3) + ".zip"));
+    }
+
+    @Test
+    void stableStrategyGivesEachVariantAKeyOfItsOwn() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = provider(cfg("public-read", "stable", 24, 1), S3Ledger.load(dir.resolve("l.json")),
+                () -> bucket);
+        assertEquals("https://s3.example/bucket/lobby-merged-pack.zip", p.upload(pack(), sha(1)));
+        assertEquals("https://s3.example/bucket/lobby-merged-pack-legacy.zip",
+                p.uploadVariant(pack(), sha(2), "legacy"));
+        assertEquals("https://s3.example/bucket/" + sha(3) + ".zip",
+                provider(cfg("public-read", "content-addressed", 24, 0), S3Ledger.load(dir.resolve("m.json")),
+                        () -> bucket).uploadVariant(pack(), sha(3), "legacy"), "content-addressed as usual");
+    }
+
+    @Test
+    void reSignsEachPublishedUrlOfAPackAndItsVariants() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = provider(cfg("private", "content-addressed", 24, 0),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        String main = p.upload(pack(), sha(1));
+        String variant = p.uploadVariant(pack(), sha(2), "legacy");
+        Instant later = Instant.now().plus(Duration.ofHours(13));
+        String mainRefreshed = p.refreshIfDue(main, later);
+        String variantRefreshed = p.refreshIfDue(variant, later);
+        assertTrue(S3UploadProvider.urlPointsAt(mainRefreshed, sha(1) + ".zip"),
+                "the pack is re-signed although a variant was uploaded after it");
+        assertTrue(S3UploadProvider.urlPointsAt(variantRefreshed, sha(2) + ".zip"));
+        assertEquals(2, bucket.uploads.size());
     }
 
     @Test
