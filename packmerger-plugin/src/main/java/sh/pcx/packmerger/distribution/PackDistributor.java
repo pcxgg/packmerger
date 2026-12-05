@@ -51,6 +51,9 @@ public class PackDistributor {
     private final DeliveryTracker tracker;
     private final BedrockPlayers bedrockPlayers = new BedrockPlayers();
     private final ConfigurationPhaseDelivery configurationPhase = new ConfigurationPhaseDelivery();
+    private final ProxyHandshake proxyHandshake = new ProxyHandshake();
+    /** Set once a player got no acknowledgement in time, so the hint is logged once per reload. */
+    private final java.util.concurrent.atomic.AtomicBoolean warnedNoAck = new java.util.concurrent.atomic.AtomicBoolean();
 
     public PackDistributor(PackMergerBootstrap plugin) {
         this.plugin = plugin;
@@ -61,7 +64,63 @@ public class PackDistributor {
     /** Re-reads config values that the tracker caches (called after {@code /pm reload}). */
     public void reloadSettings() {
         tracker.setMaxAttempts(plugin.getConfigManager().getRetryMaxAttempts());
+        warnedNoAck.set(false);
         noticeConfigurationPhase();
+    }
+
+    /** @return the proxy acknowledgements of this session ({@code distribution.proxy-handshake}) */
+    public ProxyHandshake getProxyHandshake() {
+        return proxyHandshake;
+    }
+
+    /**
+     * @return {@code true} while the proxy handshake decides the join-time send:
+     *         {@code proxy-handshake} on, a secret to authenticate the proxy, and distribution on
+     */
+    public boolean isProxyHandshakeActive() {
+        ConfigManager config = plugin.getConfigManager();
+        return config.isDistributionEnabled() && config.isProxyHandshake() && config.getProxySecret() != null;
+    }
+
+    /** @return ticks between a join and the join-time send (longer while waiting for the proxy) */
+    public long joinSendDelayTicks() {
+        ConfigManager config = plugin.getConfigManager();
+        long delay = Math.max(1, config.getJoinDelayTicks());
+        return isProxyHandshakeActive() ? Math.max(delay, config.getProxyHandshakeTimeoutTicks()) : delay;
+    }
+
+    /**
+     * The join-time send (and the on-new-pack resend) with the proxy handshake: skipped when
+     * the proxy acknowledged delivering the published pack to this player, sent otherwise.
+     * Without the handshake this is {@link #sendPack}.
+     */
+    public void sendPackUnlessProxyDelivers(Player player, boolean forced) {
+        PublishedPack pack = plugin.getPublishedPack();
+        if (pack != null && isProxyHandshakeActive()) {
+            UUID id = player.getUniqueId();
+            switch (proxyHandshake.check(id, pack.sha1Hex())) {
+                case PROXY_DELIVERS -> {
+                    tracker.onSent(id);
+                    logger.debug("The proxy delivers the pack to " + player.getName() + "; not sending it from here");
+                    return;
+                }
+                case DIFFERENT_PACK -> logger.info("The proxy delivers another pack to " + player.getName() + " ("
+                        + proxyHandshake.acknowledgedSha1(id) + ") than this server publishes (" + pack.sha1Hex()
+                        + "); sending this server's pack");
+                case NO_ACK -> {
+                    if (warnedNoAck.compareAndSet(false, true)) {
+                        logger.info("No acknowledgement from the proxy for " + player.getName() + " within "
+                                + plugin.getConfigManager().getProxyHandshakeTimeoutTicks() + " ticks; sending the "
+                                + "pack from this server (distribution.proxy-handshake). Is the PackMerger proxy "
+                                + "plugin 1.4 or newer installed, with the same secret? Further misses are logged "
+                                + "at debug level.");
+                    } else {
+                        logger.debug("No proxy acknowledgement for " + player.getName() + "; sending the pack");
+                    }
+                }
+            }
+        }
+        sendPack(player, forced);
     }
 
     /** Set once the platform hands configuration phases to {@link #configurationPhaseHandler()}. */
@@ -95,6 +154,10 @@ public class PackDistributor {
     public String describeDelivery() {
         ConfigManager config = plugin.getConfigManager();
         if (!config.isDistributionEnabled()) return "off (distribution.enabled: false)";
+        if (isProxyHandshakeActive()) {
+            return "at join, unless the proxy acknowledges delivering the same pack within "
+                    + config.getProxyHandshakeTimeoutTicks() + " ticks (proxy handshake)";
+        }
         if (configurationPhaseActive(config)) {
             return configurationPhaseHooked ? "configuration phase, join-time fallback"
                     : "at join (configuration phase unavailable on " + plugin.getPlatform().name() + " "
@@ -128,11 +191,15 @@ public class PackDistributor {
     public void onQuit(Player player) {
         tracker.onQuit(player.getUniqueId());
         configurationPhase.forget(player.getUniqueId());
+        proxyHandshake.forget(player.getUniqueId());
     }
 
-    /** Whether configuration-phase delivery applies now: switched on, and distribution on. */
+    /**
+     * Whether configuration-phase delivery applies now: switched on, distribution on, and
+     * not left to the proxy ({@code distribution.proxy-handshake}).
+     */
     private boolean configurationPhaseActive(ConfigManager config) {
-        return config.isDistributionEnabled() && config.isConfigurationPhase();
+        return config.isDistributionEnabled() && config.isConfigurationPhase() && !isProxyHandshakeActive();
     }
 
     /**
@@ -340,8 +407,17 @@ public class PackDistributor {
         switch (action.toLowerCase()) {
             case "resend" -> {
                 logger.info("New pack detected, resending to all online players");
+                boolean handshake = isProxyHandshakeActive();
                 for (Player player : Bukkit.getOnlinePlayers()) {
-                    if (!alreadySent.contains(player.getUniqueId())) sendPack(player, true);
+                    if (alreadySent.contains(player.getUniqueId())) continue;
+                    if (!handshake) {
+                        sendPack(player, true);
+                        continue;
+                    }
+                    // Give the proxy time to re-offer the new pack and acknowledge it.
+                    plugin.scheduler().runForPlayerLater(player, () -> {
+                        if (player.isOnline()) sendPackUnlessProxyDelivers(player, true);
+                    }, null, config.getProxyHandshakeTimeoutTicks());
                 }
             }
             case "notify" -> {

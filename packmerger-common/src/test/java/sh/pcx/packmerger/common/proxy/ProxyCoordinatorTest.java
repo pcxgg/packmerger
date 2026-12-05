@@ -211,6 +211,43 @@ class ProxyCoordinatorTest {
     }
 
     @Test
+    void ackPayload_isSignedAndNamesThePlayerAndPack() throws IOException {
+        writeConfig("secret=k");
+        ProxyCoordinator c = start();
+        UUID p = UUID.randomUUID();
+        PackMessaging.Decoded d = PackMessaging.decode(c.ackPayload(p, "lobby", A1), "k");
+        assertEquals(PackMessaging.Auth.VALID, d.auth());
+        assertEquals(PackMessage.Kind.ACK, d.message().kind());
+        assertEquals(p, d.message().player());
+        assertEquals(A1, d.message().pack());
+        assertEquals(ProxyCoordinator.PACK_ID, d.message().packId());
+        assertNull(c.ackPayload(p, "lobby", null), "nothing delivered, nothing acknowledged");
+
+        writeConfig("secret=");
+        assertNull(start().ackPayload(p, "lobby", A1), "no unsigned acknowledgements");
+    }
+
+    @Test
+    void ackFromAProxy_isNotAcceptedAsAPublish() throws IOException {
+        writeConfig("secret=k");
+        ProxyCoordinator c = start();
+        byte[] ack = PackMessaging.encode(PackMessage.ack("x", 1, A1, UUID.randomUUID(), null), "k");
+        assertFalse(c.onBackendMessage("lobby", ack).accepted());
+    }
+
+    @Test
+    void olderProtocol_isRejectedWithAClearReason() throws IOException {
+        writeConfig("secret=k");
+        ProxyCoordinator c = start();
+        byte[] v2 = publish(A1, 1, "k");
+        v2[4] = 2;
+        ProxyCoordinator.Result r = c.onBackendMessage("lobby", v2);
+        assertFalse(r.accepted());
+        assertTrue(r.detail().contains("older PackMerger"), r.detail());
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("lobby") && w.contains("protocol v2")), warnings.toString());
+    }
+
+    @Test
     void unreadableState_startsEmpty() throws IOException {
         writeConfig("secret=k");
         Files.writeString(dir.resolve(ProxyState.FILE_NAME), "network.url=https://ok/x.zip\nnetwork.timestamp=notanumber\n");

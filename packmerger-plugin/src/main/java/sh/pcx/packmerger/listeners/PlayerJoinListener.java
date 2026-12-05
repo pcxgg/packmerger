@@ -124,7 +124,9 @@ public class PlayerJoinListener implements Listener {
         // nothing to send unless that attempt failed, timed out or a newer pack went live.
         if (plugin.getDistributor().configurationPhaseAtJoin(player)) return;
 
-        long delay = plugin.getConfigManager().getJoinDelayTicks();
+        // join-delay-ticks, or longer while waiting for the proxy's acknowledgement
+        // (distribution.proxy-handshake).
+        long delay = plugin.getDistributor().joinSendDelayTicks();
 
         // Schedule the pack send on the PLAYER's region thread — Folia-safe and
         // Paper-compatible. The entity scheduler automatically retires the task
@@ -134,11 +136,11 @@ public class PlayerJoinListener implements Listener {
                 () -> {
                     pendingTasks.remove(player.getUniqueId());
                     if (player.isOnline()) {
-                        plugin.getDistributor().sendPack(player, false);
+                        plugin.getDistributor().sendPackUnlessProxyDelivers(player, false);
                     }
                 },
                 () -> pendingTasks.remove(player.getUniqueId()),
-                Math.max(1, delay));
+                delay);
 
         if (task != null) pendingTasks.put(player.getUniqueId(), task);
     }

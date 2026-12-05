@@ -707,6 +707,7 @@ distribution:
   # Falls back to the normal join-time send when the server has no configuration
   # API (Spigot, Paper before 1.21.7), when the client's download fails or times
   # out, and for every later send (new packs, /pm apply, /pm reload, retries).
+  # Not used while proxy-handshake (below) is on: the proxy delivers then.
   #
   # ADDED in config-version 8.
   configuration-phase:
@@ -791,6 +792,29 @@ distribution:
   #
   # Default: "" (messages are not signed; requests from a Bungee proxy are refused)
   proxy-secret: ""
+
+  # Let the PackMerger proxy plugin (1.4+) deliver the pack while this server keeps
+  # distribution.enabled: true as a fallback. When a player reaches this server, the
+  # proxy tells it (signed with proxy-secret) which pack it delivers to that player.
+  # If that is this server's pack (same SHA-1), this server does not send it again;
+  # if the proxy says nothing within timeout-ticks, or delivers another pack, this
+  # server sends its own pack as usual. Players are offered the pack once, and still
+  # get it when the proxy plugin is missing, misconfigured or down.
+  # Needs proxy-secret (unsigned acknowledgements are ignored). While it is on, the
+  # join-time send waits for timeout-ticks (or join-delay-ticks, if longer), and
+  # configuration-phase delivery is not used.
+  #
+  # ADDED in config-version 8.
+  proxy-handshake:
+    # Valid values: true, false
+    # Default: false
+    enabled: false
+    # How long to wait for the proxy's acknowledgement, in ticks (1 tick = 50ms).
+    # BungeeCord asks about a second after the player arrives; keep this above 20.
+    #
+    # Valid values: 1 or more
+    # Default: 60 (3 seconds)
+    timeout-ticks: 60
 
 # =============================================================================
 # Bedrock / Geyser (optional)

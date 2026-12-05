@@ -17,12 +17,12 @@ import java.util.UUID;
 /**
  * Wire format for the backend/proxy messages on {@link #CHANNEL}.
  *
- * <p>Both sides share this codec so the format can't drift. Layout (version 2,
+ * <p>Both sides share this codec so the format can't drift. Layout (version 3,
  * big-endian, strings as {@link DataOutputStream#writeUTF}):</p>
  * <pre>
  *   0x00 0x00 'P' 'M'          magic (a 1.2 proxy reads it as an empty URL and ignores it)
- *   byte    version (2)
- *   byte    kind (1 PUBLISH, 2 OFFER)
+ *   byte    version (3; 2 was PackMerger 1.3)
+ *   byte    kind (1 PUBLISH, 2 OFFER, 3 ACK)
  *   UTF     server
  *   long    timestamp
  *   UTF     url
@@ -35,9 +35,11 @@ import java.util.UUID;
  *   bytes   HMAC-SHA256(secret, every byte before the length field)
  * </pre>
  *
- * <p>The 1.2 format (just {@code UTF url, UTF sha1}) is still decoded, as an unsigned
- * {@link Auth#LEGACY} PUBLISH, so a proxy without a secret keeps working with older
- * backends during an upgrade.</p>
+ * <p>The version is the protocol: a message of another version is rejected with a
+ * {@link ProtocolMismatchException} that says which side to update. Version 3 (1.4) added
+ * the ACK kind for the proxy handshake. The 1.2 format (just {@code UTF url, UTF sha1}) is
+ * still decoded, as an unsigned {@link Auth#LEGACY} PUBLISH, so a proxy without a secret
+ * keeps working with 1.2 backends during an upgrade.</p>
  */
 public final class PackMessaging {
 
@@ -52,8 +54,33 @@ public final class PackMessaging {
     public static final UUID NETWORK_PACK_ID =
             UUID.nameUUIDFromBytes("packmerger:proxy".getBytes(StandardCharsets.UTF_8));
 
-    /** Current wire version. */
-    public static final int VERSION = 2;
+    /** Current wire version (the protocol version). */
+    public static final int VERSION = 3;
+
+    /** A message from a peer that speaks another protocol version. */
+    public static final class ProtocolMismatchException extends IllegalArgumentException {
+        private final int peerVersion;
+
+        ProtocolMismatchException(int peerVersion) {
+            super(describeMismatch(peerVersion));
+            this.peerVersion = peerVersion;
+        }
+
+        /** @return the protocol version the peer sent */
+        public int peerVersion() {
+            return peerVersion;
+        }
+    }
+
+    /** The log text for a message of protocol {@code peerVersion}. */
+    static String describeMismatch(int peerVersion) {
+        if (peerVersion < VERSION) {
+            return "the other side runs an older PackMerger (message protocol v" + peerVersion + ", this side speaks v"
+                    + VERSION + "): update PackMerger on the proxy and on every backend to the same release";
+        }
+        return "the other side runs a newer PackMerger (message protocol v" + peerVersion + ", this side speaks v"
+                + VERSION + "): update this PackMerger to the same release as the other side";
+    }
 
     private static final byte[] MAGIC = {0, 0, 'P', 'M'};
     private static final String HMAC = "HmacSHA256";
@@ -142,10 +169,7 @@ public final class PackMessaging {
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(bytes))) {
             in.skipNBytes(MAGIC.length);
             int version = in.readUnsignedByte();
-            if (version != VERSION) {
-                throw new IllegalArgumentException("unsupported message version " + version
-                        + " (update PackMerger so the proxy and backends use the same version)");
-            }
+            if (version != VERSION) throw new ProtocolMismatchException(version);
             PackMessage.Kind kind = PackMessage.Kind.fromWire(in.readUnsignedByte());
             String server = in.readUTF();
             long timestamp = in.readLong();

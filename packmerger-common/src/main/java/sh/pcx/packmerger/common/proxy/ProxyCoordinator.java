@@ -83,6 +83,17 @@ public final class ProxyCoordinator {
             log.warn("could not read " + stateFile + " (" + e.getMessage() + "); starting without a remembered pack");
             state = new ProxyState();
         }
+        applyConfiguredPack();
+        if (!settings.hasSecret()) {
+            log.warn("no 'secret' set in " + ProxySettings.FILE_NAME + ": pack messages are not "
+                    + "authenticated, so any backend (or anyone who can run a backend behind this proxy) "
+                    + "can replace the pack. Set the same secret here and as distribution.proxy-secret "
+                    + "on the backends.");
+        }
+    }
+
+    /** Takes the {@code url}/{@code sha1} of config.properties over when they were edited. */
+    private void applyConfiguredPack() {
         PackInfo configured = settings.staticPack();
         String fingerprint = key(configured);
         boolean configEdited = !Objects.equals(fingerprint, state.configFingerprint);
@@ -91,13 +102,6 @@ public final class ProxyCoordinator {
         }
         state.configFingerprint = fingerprint;
         save();
-
-        if (!settings.hasSecret()) {
-            log.warn("no 'secret' set in " + ProxySettings.FILE_NAME + ": pack messages are not "
-                    + "authenticated, so any backend (or anyone who can run a backend behind this proxy) "
-                    + "can replace the pack. Set the same secret here and as distribution.proxy-secret "
-                    + "on the backends.");
-        }
     }
 
     /** @return the network pack (NETWORK mode, or the fallback in PER_SERVER mode), or {@code null} */
@@ -131,6 +135,8 @@ public final class ProxyCoordinator {
         PackMessaging.Decoded decoded;
         try {
             decoded = PackMessaging.decode(data, settings.secret());
+        } catch (PackMessaging.ProtocolMismatchException e) {
+            return reject(server, e.getMessage());
         } catch (IllegalArgumentException e) {
             return reject(server, "malformed message (" + e.getMessage() + ")");
         }
@@ -210,6 +216,19 @@ public final class ProxyCoordinator {
         if (!settings.hasSecret()) return null;
         return PackMessaging.encode(PackMessage.offer(server, System.currentTimeMillis(), pack, player,
                 PACK_ID, settings.required(), settings.prompt()), settings.secret());
+    }
+
+    /**
+     * Builds a signed ACK telling the backend {@code server} that the proxy delivers
+     * {@code pack} to {@code player} ({@code distribution.proxy-handshake} on the backend
+     * then skips its own send of that pack), or {@code null} if no secret is set (backends
+     * ignore unsigned acknowledgements).
+     */
+    public byte[] ackPayload(UUID player, String server, PackInfo pack) {
+        ProxySettings s = settings;
+        if (!s.hasSecret() || pack == null || !pack.hasUrl()) return null;
+        return PackMessaging.encode(PackMessage.ack(server, System.currentTimeMillis(), pack, player, PACK_ID),
+                s.secret());
     }
 
     private Result reject(String server, String reason) {

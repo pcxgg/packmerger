@@ -11,6 +11,9 @@ import java.util.UUID;
  *   <li>{@link Kind#OFFER}: proxy to backend (BungeeCord, which has no resource-pack
  *       API). "Send {@code pack} to {@code player} under {@code packId}." The backend
  *       sends it on the proxy's behalf.</li>
+ *   <li>{@link Kind#ACK}: proxy to backend (protocol 3). "The proxy delivers {@code pack}
+ *       to {@code player}." A backend with {@code distribution.proxy-handshake} then skips
+ *       its own send of the same pack.</li>
  * </ul>
  *
  * @param kind      what the message asks for
@@ -20,7 +23,7 @@ import java.util.UUID;
  *                  (OFFER); the proxy rejects a PUBLISH older than the last one it
  *                  accepted from the same server, so an old message can't be replayed
  * @param pack      the pack's URL and SHA-1
- * @param player    OFFER only: the player to send the pack to
+ * @param player    OFFER and ACK: the player the pack is for
  * @param packId    OFFER only: the resource-pack UUID to send it under
  * @param required  OFFER only: the client "required" flag
  * @param prompt    OFFER only: the prompt text, or empty
@@ -30,7 +33,7 @@ public record PackMessage(Kind kind, String server, long timestamp, PackInfo pac
 
     /** Message kinds; the byte value is part of the wire format. */
     public enum Kind {
-        PUBLISH(1), OFFER(2);
+        PUBLISH(1), OFFER(2), ACK(3);
 
         final int wire;
 
@@ -52,6 +55,11 @@ public record PackMessage(Kind kind, String server, long timestamp, PackInfo pac
     /** A backend's "this is my current pack" announcement. */
     public static PackMessage publish(String server, long timestamp, PackInfo pack) {
         return new PackMessage(Kind.PUBLISH, server, timestamp, pack, null, null, false, "");
+    }
+
+    /** A proxy's "I deliver this pack to that player" acknowledgement. */
+    public static PackMessage ack(String server, long timestamp, PackInfo pack, UUID player, UUID packId) {
+        return new PackMessage(Kind.ACK, server, timestamp, pack, player, packId, false, "");
     }
 
     /** A proxy's "send this pack to that player" request. */

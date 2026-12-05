@@ -123,3 +123,43 @@ test('a signed proxy offer is sent to the player; forged or misdirected offers a
       `[proxy] rejected a pack offer via ${player.username}: the offer is for another player`, { since: rejectMark });
     expect(await none).toBe('not offered');
   });
+
+test('proxy handshake: an acknowledged pack is not sent again; without an acknowledgement it is sent after the timeout',
+  async ({ server, createPlayer, cleanup }) => {
+    await enableProxyLink(server, cleanup);
+    // enableProxyLink saved the original for cleanup; add the handshake on top.
+    const handshake = /^  proxy-handshake:\n    # Valid values: true, false\n    # Default: false\n    enabled: false$/m;
+    const withLink = readFileSync(CONFIG, 'utf8');
+    expect(handshake.test(withLink)).toBe(true);
+    writeFileSync(CONFIG, withLink.replace(handshake,
+      '  proxy-handshake:\n    # Valid values: true, false\n    # Default: false\n    enabled: true'));
+    const mark = serverLogMark(server);
+    await consoleCommand(server, 'pm reload');
+    await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${PACK_URL}`, { since: mark, timeout: 20_000 });
+    const status = await consoleCommand(server, 'pm status');
+    expect(status).toContain('Delivery: at join, unless the proxy acknowledges delivering the same pack within 60 ticks');
+    expect(status).toContain('handshake on');
+    const sha1 = /SHA1: ([0-9a-f]{40})/.exec(status)?.[1];
+    expect(sha1).toBeDefined();
+    // The handshake is the intended setup for distribution.enabled + proxy-notify: no double-send warning.
+    expect(server.session.consoleLog.slice(mark).join('\n'))
+      .not.toContain('distribution.proxy-notify is on while distribution.enabled is true');
+
+    // The proxy acknowledges delivering this server's pack: the backend stays quiet.
+    const acked = await createPlayer();
+    const ackedOffer = offeredWithin(acked.bot, 6_000);
+    sendChannelMessage(acked.bot, encodeMessage({
+      kind: 'ACK', server: 'lobby', timestamp: BigInt(Date.now()), url: `${PACK_URL}?via=proxy`, sha1: sha1!,
+      player: dashed(acked.bot._client.uuid), packId: PROXY_PACK_ID, required: false, prompt: '',
+    }, SECRET));
+    expect(await ackedOffer).toBe('not offered');
+
+    // No acknowledgement: the backend sends its own pack once the timeout passed.
+    const missMark = serverLogMark(server);
+    const unacked = await createPlayer();
+    const offer = await nextResourcePackOffer(unacked.bot, 15_000);
+    expect(offer.hash).toBe(sha1);
+    await expect(server).toHaveReceivedMessage(
+      `No acknowledgement from the proxy for ${unacked.username} within 60 ticks; sending the pack from this server`,
+      { since: missMark, timeout: 5_000 });
+  });

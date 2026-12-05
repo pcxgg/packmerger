@@ -271,6 +271,12 @@ public class ConfigManager {
     /** Shared secret for signing/verifying proxy messages (resolved, {@code null} = none). */
     private String proxySecret;
 
+    /** Whether to skip the own send when the proxy acknowledges it delivers the same pack. */
+    private boolean proxyHandshake;
+
+    /** How long to wait for the proxy's acknowledgement before sending the pack, in ticks. */
+    private int proxyHandshakeTimeoutTicks;
+
     /** Whether to offer the pack in the configuration phase, before the player joins (Paper 1.21.7+). */
     private boolean configurationPhase;
 
@@ -510,6 +516,8 @@ public class ConfigManager {
                     + var + ", which is not set");
         }
         proxySecret = sh.pcx.packmerger.common.Secrets.resolve(rawProxySecret);
+        proxyHandshake = config.getBoolean("distribution.proxy-handshake.enabled", false);
+        proxyHandshakeTimeoutTicks = Math.max(1, config.getInt("distribution.proxy-handshake.timeout-ticks", 60));
         configurationPhase = config.getBoolean("distribution.configuration-phase.enabled", false);
         configurationPhaseTimeoutSeconds = Math.max(1,
                 config.getInt("distribution.configuration-phase.timeout-seconds", 60));
@@ -866,6 +874,16 @@ public class ConfigManager {
      *         pack offers from a BungeeCord proxy are refused)
      */
     public String getProxySecret() { return proxySecret; }
+
+    /**
+     * @return {@code true} to let the PackMerger proxy plugin deliver the pack: a player is
+     *         sent this server's pack only if the proxy does not acknowledge delivering the
+     *         same pack in time (needs {@link #getProxySecret()})
+     */
+    public boolean isProxyHandshake() { return proxyHandshake; }
+
+    /** @return ticks to wait for the proxy's acknowledgement before sending (at least 1) */
+    public int getProxyHandshakeTimeoutTicks() { return proxyHandshakeTimeoutTicks; }
 
     /**
      * @return {@code true} to offer the pack in the configuration phase, before the player

@@ -73,13 +73,19 @@ public final class ProxyLink implements PluginMessageListener, Listener {
     /** Warns about configurations that send the pack twice or leave the link unauthenticated. */
     private void checkConfiguration() {
         ConfigManager config = plugin.getConfigManager();
+        if (config.isProxyHandshake() && config.getProxySecret() == null) {
+            logger.warning("[proxy] distribution.proxy-handshake is on but distribution.proxy-secret is empty: the "
+                    + "proxy's acknowledgements can't be authenticated, so the handshake is off and this server "
+                    + "sends its pack to every player as usual. Set the same secret here and in the proxy plugin.");
+        }
         if (!config.isProxyNotify()) return;
-        if (config.isDistributionEnabled()) {
+        if (config.isDistributionEnabled() && !plugin.getDistributor().isProxyHandshakeActive()) {
             logger.warning("[proxy] distribution.proxy-notify is on while distribution.enabled is true: if the "
                     + "PackMerger proxy plugin offers this pack, players are offered it twice (once from this server "
                     + "and once from the proxy). Both use the network pack id, so the second offer replaces the "
                     + "first instead of stacking a second copy, but players may still see two prompts. When the "
-                    + "proxy distributes the pack, set distribution.enabled: false on the backends.");
+                    + "proxy distributes the pack, set distribution.enabled: false on the backends, or turn on "
+                    + "distribution.proxy-handshake so this server sends only when the proxy does not.");
         }
         if (config.getProxySecret() == null) {
             logger.warning("[proxy] distribution.proxy-notify is on but distribution.proxy-secret is empty: pack "
@@ -185,8 +191,15 @@ public final class ProxyLink implements PluginMessageListener, Listener {
         PackMessaging.Decoded decoded;
         try {
             decoded = PackMessaging.decode(message, config.getProxySecret());
+        } catch (PackMessaging.ProtocolMismatchException e) {
+            logRejection(player, "rejected a pack message via " + player.getName() + ": " + e.getMessage());
+            return;
         } catch (IllegalArgumentException e) {
             logRejection(player, "ignored a malformed pack message via " + player.getName() + " (" + e.getMessage() + ")");
+            return;
+        }
+        if (decoded.message().kind() == PackMessage.Kind.ACK) {
+            onAcknowledgement(player, decoded);
             return;
         }
         String reason = ProxyOfferCheck.rejectReason(decoded, config.getProxySecret() != null, player.getUniqueId());
@@ -195,7 +208,10 @@ public final class ProxyLink implements PluginMessageListener, Listener {
             return;
         }
         PackMessage offer = decoded.message();
-        if (config.isDistributionEnabled() && warnedDoubleOffer.compareAndSet(false, true)) {
+        // This server sends the proxy's pack itself: that answers the handshake too.
+        plugin.getDistributor().getProxyHandshake().acknowledge(player.getUniqueId(), offer.pack());
+        if (config.isDistributionEnabled() && !plugin.getDistributor().isProxyHandshakeActive()
+                && warnedDoubleOffer.compareAndSet(false, true)) {
             logger.warning("[proxy] the proxy asks this server to send the network pack, and this server also "
                     + "sends its own (distribution.enabled: true), so players get both. Set distribution.enabled: "
                     + "false on the backends when the proxy distributes the pack.");
@@ -204,13 +220,32 @@ public final class ProxyLink implements PluginMessageListener, Listener {
         plugin.getDistributor().sendProxyOffer(player, offer);
     }
 
+    /** The proxy's handshake ACK: it delivers a pack to the carrier player. */
+    private void onAcknowledgement(Player player, PackMessaging.Decoded decoded) {
+        ConfigManager config = plugin.getConfigManager();
+        String reason = ProxyHandshake.rejectReason(decoded, config.getProxySecret() != null, player.getUniqueId(),
+                Instant.now());
+        if (reason != null) {
+            logRejection(player, "ignored the proxy's acknowledgement via " + player.getName() + ": " + reason);
+            return;
+        }
+        PackMessage ack = decoded.message();
+        plugin.getDistributor().getProxyHandshake().acknowledge(player.getUniqueId(), ack.pack());
+        logger.debug("[proxy] the proxy delivers " + ack.pack().url() + " to " + player.getName());
+    }
+
     /** @return the "Proxy link" line of {@code /pm status} */
     public String describe() {
         ConfigManager config = plugin.getConfigManager();
+        String handshake = config.isProxyHandshake()
+                ? (plugin.getDistributor().isProxyHandshakeActive() ? "; handshake on"
+                : "; handshake OFF (" + (config.getProxySecret() == null ? "no distribution.proxy-secret"
+                : "distribution.enabled: false") + ")")
+                : "";
         String auth = config.getProxySecret() != null ? "signed" : "UNSIGNED (no distribution.proxy-secret)";
         if (!config.isProxyNotify()) {
             return "notify off; proxy offers " + (config.getProxySecret() != null ? "accepted (signed only)"
-                    : "refused (no distribution.proxy-secret)");
+                    : "refused (no distribution.proxy-secret)") + handshake;
         }
         ProxyRelayState.Pending pending = relay.pending();
         Instant at = relay.lastRelayedAt();
@@ -224,6 +259,6 @@ public final class ProxyLink implements PluginMessageListener, Listener {
         } else {
             state = "nothing relayed yet";
         }
-        return "notify on, " + auth + "; " + state;
+        return "notify on, " + auth + "; " + state + handshake;
     }
 }

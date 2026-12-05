@@ -273,6 +273,9 @@ distribution:
     notify-message: "<yellow>[PackMerger]</yellow> <gray>A new resource pack is available. Rejoin or use F3+T to reload.</gray>"
   proxy-notify: false              # Push each new pack to the PackMerger proxy plugin (see Proxy below)
   proxy-secret: ""                 # Shared secret signing proxy messages; ${ENV_VAR} supported
+  proxy-handshake:
+    enabled: false                 # Send only if the proxy doesn't acknowledge delivering the same pack (needs proxy-secret)
+    timeout-ticks: 60              # How long to wait for the proxy's acknowledgement
 ```
 
 ### Logging
@@ -588,11 +591,26 @@ warns when two backends publish competing packs). `mode=per-server` offers each
 backend's own pack when a player connects to it (backends that never published one get
 `url=`).
 
-**Avoid the double send.** When the proxy distributes the pack, set
-`distribution.enabled: false` on the backends. Otherwise players are offered it twice,
-once from the backend and once from the proxy; PackMerger warns about this on startup.
-With `proxy-notify: true` the backend sends its pack under the proxy's pack id, so the
-second offer replaces the first in place and players never end up with two copies.
+**Avoid the double send.** When the proxy distributes the pack, either set
+`distribution.enabled: false` on the backends, or turn on the handshake (below).
+Otherwise players are offered it twice, once from the backend and once from the proxy;
+PackMerger warns about this on startup. With `proxy-notify: true` the backend sends its
+pack under the proxy's pack id, so the second offer replaces the first in place and
+players never end up with two copies.
+
+**Handshake** (`distribution.proxy-handshake.enabled`, 1.4+, off by default). The proxy
+does the delivering and the backend stays a fallback: when a player reaches a backend,
+the proxy offers the pack (Velocity) or asks the backend to send it (BungeeCord), then
+tells that backend, in a message signed with the shared secret, which pack it delivers
+to that player. If it is the backend's own pack (same SHA-1), the backend does not send
+it again; if the proxy says nothing within `timeout-ticks` (60, three seconds), or
+delivers another pack, the backend sends its own as usual. So players are offered the
+pack once while the proxy plugin works, and still get it when the plugin is missing,
+misconfigured or down. It needs `distribution.proxy-secret` (unsigned acknowledgements
+are ignored), keeps `distribution.enabled: true`, delays the join-time send to
+`timeout-ticks`, and turns configuration-phase delivery off. `/pm status` shows it on the
+`Delivery` and `Proxy link` lines; a backend that never gets an acknowledgement logs
+once that the proxy plugin may be missing or older than 1.4.
 
 **BungeeCord specifics.** BungeeCord has no API to send resource packs, so the Bungee
 plugin can't send the pack itself. It asks PackMerger on the backend the player is on to
@@ -628,8 +646,10 @@ The data folder is `plugins/packmerger/` on Velocity and `plugins/PackMerger/` o
 
 > Three jars are published with each release: `packmerger-plugin-<version>.jar` (backend),
 > `packmerger-velocity-<version>.jar` and `packmerger-bungee-<version>.jar` (proxies).
-> Update the proxy and the backends together: the 1.2 proxy plugin ignores messages from
-> newer backends (it logs them as malformed), and newer proxies only accept the old unsigned
+> Update the proxy and the backends together. The messages between them carry a protocol
+> version (3 since 1.4, 2 in 1.3); each side rejects a message of another version and logs
+> which side runs the older PackMerger. The 1.2 proxy plugin ignores messages from newer
+> backends (it logs them as malformed), and newer proxies only accept the old unsigned 1.2
 > format when no secret is set.
 
 ### Plugin API
@@ -785,7 +805,9 @@ value is whatever the highest-priority `pack.mcmeta` says.
 
 ### Proxy networks: pack sent twice, or the proxy offers an old pack
 
-- Players get two copies: the backends still send their own pack. Set `distribution.enabled: false` on the backends when the proxy distributes it.
+- Players get two copies: the backends still send their own pack. Set `distribution.enabled: false` on the backends when the proxy distributes it, or turn on `distribution.proxy-handshake` on the backends.
+- `rejected a pack message ... the other side runs an older PackMerger (message protocol v2 ...)` (backend or proxy log): the proxy plugin and the backends run different releases. Update them together.
+- With the handshake on, the backend still sends the pack and logs `No acknowledgement from the proxy for <player>`: the proxy plugin is missing, older than 1.4, or has a different secret.
 - The proxy offers an old pack: check the proxy log for `ignored a pack message from <server>: ...`. `bad signature` means the secrets differ; `not listed in accept-from` means that backend isn't allowed to publish. On the backend, `/pm status` shows `Proxy link: ...`; `update pending until a player joins` means nobody was online yet, and a `does not listen on packmerger:pack` warning means the proxy plugin isn't installed.
 - BungeeCord: nobody gets the pack from the proxy. Set the secret on both sides (the proxy logs a severe message without one), install PackMerger on the backends, and set `ip_forward: true` in BungeeCord's `config.yml`; without UUID forwarding the backend logs `rejected a pack offer ...: the offer is for another player`.
 

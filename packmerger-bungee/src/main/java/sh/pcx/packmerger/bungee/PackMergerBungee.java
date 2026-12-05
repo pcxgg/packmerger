@@ -27,8 +27,8 @@ import java.util.concurrent.TimeUnit;
  * server switch. This needs the shared {@code secret} (backends refuse unsigned offers)
  * and PackMerger on the backends players connect to.</p>
  *
- * <p>Everything else (state persistence, signatures, replay protection, accept-from) is
- * the same {@link ProxyCoordinator} the Velocity plugin uses.</p>
+ * <p>Everything else (state persistence, signatures, replay protection, accept-from, the
+ * handshake ACK) is the same {@link ProxyCoordinator} the Velocity plugin uses.</p>
  */
 public final class PackMergerBungee extends Plugin implements Listener {
 
@@ -135,8 +135,13 @@ public final class PackMergerBungee extends Plugin implements Listener {
         }
         String serverName = server.getInfo().getName();
         PackInfo pack = c.nextOffer(player.getUniqueId(), serverName);
-        if (pack == null) return;
-        byte[] payload = c.offerPayload(player.getUniqueId(), serverName, pack);
-        if (payload != null) server.sendData(PackMessaging.CHANNEL, payload);
+        if (pack != null) {
+            byte[] payload = c.offerPayload(player.getUniqueId(), serverName, pack);
+            if (payload != null) server.sendData(PackMessaging.CHANNEL, payload);
+        }
+        // The handshake: tell the backend which pack the proxy delivers, so a backend with
+        // distribution.proxy-handshake skips its own send of the same pack.
+        byte[] ack = c.ackPayload(player.getUniqueId(), serverName, c.packFor(serverName));
+        if (ack != null) server.sendData(PackMessaging.CHANNEL, ack);
     }
 }

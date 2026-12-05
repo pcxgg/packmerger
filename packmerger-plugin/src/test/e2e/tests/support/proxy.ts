@@ -7,7 +7,7 @@ export const CHANNEL = 'packmerger:pack';
 export const PROXY_PACK_ID = nameUuid('packmerger:proxy');
 
 export interface PackMessage {
-  kind: 'PUBLISH' | 'OFFER';
+  kind: 'PUBLISH' | 'OFFER' | 'ACK';
   server: string;
   timestamp: bigint;
   url: string;
@@ -47,12 +47,17 @@ function uuidBytes(id: string | null): Buffer {
   return id ? Buffer.from(id.replace(/-/g, ''), 'hex') : Buffer.alloc(16);
 }
 
-/** Encodes a version-2 message like PackMessaging.encode, signed with HMAC-SHA256 when a secret is given. */
+/** PackMessaging.VERSION: the message protocol (3 since PackMerger 1.4). */
+export const PROTOCOL_VERSION = 3;
+
+const KIND_WIRE = { PUBLISH: 1, OFFER: 2, ACK: 3 } as const;
+
+/** Encodes a protocol-3 message like PackMessaging.encode, signed with HMAC-SHA256 when a secret is given. */
 export function encodeMessage(m: PackMessage, secret: string | null): Buffer {
   const ts = Buffer.alloc(8);
   ts.writeBigInt64BE(m.timestamp);
   const body = Buffer.concat([
-    Buffer.from([0, 0, 0x50, 0x4d, 2, m.kind === 'PUBLISH' ? 1 : 2]),
+    Buffer.from([0, 0, 0x50, 0x4d, PROTOCOL_VERSION, KIND_WIRE[m.kind]]),
     utf(m.server), ts, utf(m.url), utf(m.sha1),
     uuidBytes(m.player), uuidBytes(m.packId),
     Buffer.from([m.required ? 1 : 0]), utf(m.prompt),
@@ -63,14 +68,14 @@ export function encodeMessage(m: PackMessage, secret: string | null): Buffer {
   return Buffer.concat([body, sigLen, sig]);
 }
 
-/** Decodes a version-2 message (throws on anything else). */
+/** Decodes a protocol-3 message (throws on anything else). */
 export function decodeMessage(buf: Buffer): DecodedMessage {
-  if (buf.readUInt32BE(0) !== 0x0000504d) throw new Error(`not a v2 PackMerger message: ${buf.toString('hex')}`);
-  if (buf[4] !== 2) throw new Error(`unexpected version ${buf[4]}`);
+  if (buf.readUInt32BE(0) !== 0x0000504d) throw new Error(`not a PackMerger message: ${buf.toString('hex')}`);
+  if (buf[4] !== PROTOCOL_VERSION) throw new Error(`unexpected version ${buf[4]}`);
   let p = 6;
   const readUtf = () => { const n = buf.readUInt16BE(p); const s = buf.toString('utf8', p + 2, p + 2 + n); p += 2 + n; return s; };
   const readUuid = () => { const hex = buf.toString('hex', p, p + 16); p += 16; return /^0+$/.test(hex) ? null : formatUuid(hex); };
-  const kind = buf[5] === 1 ? 'PUBLISH' : 'OFFER';
+  const kind = buf[5] === 1 ? 'PUBLISH' : buf[5] === 2 ? 'OFFER' : 'ACK';
   const server = readUtf();
   const timestamp = buf.readBigInt64BE(p); p += 8;
   const url = readUtf();

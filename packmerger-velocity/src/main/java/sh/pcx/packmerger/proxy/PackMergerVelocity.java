@@ -34,6 +34,9 @@ import java.nio.file.Path;
  * with a shared secret, updates are re-offered to online players in place, and each player
  * is offered a given pack once per session. The logic lives in {@link ProxyCoordinator},
  * shared with the BungeeCord plugin.</p>
+ *
+ * <p>After offering, the proxy tells the player's backend which pack it delivers with a
+ * signed ACK, so a backend with {@code distribution.proxy-handshake} skips its own send.</p>
  */
 @Plugin(
         id = "packmerger",
@@ -95,10 +98,22 @@ public final class PackMergerVelocity {
     public void onServerConnected(ServerPostConnectEvent event) {
         ProxyCoordinator c = coordinator;
         if (c == null) return;
-        Player player = event.getPlayer();
-        String server = player.getCurrentServer().map(s -> s.getServerInfo().getName()).orElse(null);
-        offer(player, c.nextOffer(player.getUniqueId(), server));
+        offerAndAcknowledge(c, event.getPlayer());
     }
+
+    /**
+     * Offers {@code player} the pack for their current backend if they don't have it yet,
+     * then tells that backend which pack the proxy delivers (the handshake ACK).
+     */
+    private void offerAndAcknowledge(ProxyCoordinator c, Player player) {
+        ServerConnection connection = player.getCurrentServer().orElse(null);
+        String server = connection == null ? null : connection.getServerInfo().getName();
+        offer(player, c.nextOffer(player.getUniqueId(), server));
+        if (connection == null) return;
+        byte[] ack = c.ackPayload(player.getUniqueId(), server, c.packFor(server));
+        if (ack != null) connection.sendPluginMessage(channel, ack);
+    }
+
 
     @Subscribe
     public void onDisconnect(DisconnectEvent event) {
@@ -123,8 +138,7 @@ public final class PackMergerVelocity {
             logger.info("PackMerger proxy: {}", result.detail());
             if (c.settings().resendOnUpdate()) {
                 for (Player player : proxy.getAllPlayers()) {
-                    String server = player.getCurrentServer().map(s -> s.getServerInfo().getName()).orElse(null);
-                    offer(player, c.nextOffer(player.getUniqueId(), server));
+                    offerAndAcknowledge(c, player);
                 }
             }
         }

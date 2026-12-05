@@ -100,6 +100,39 @@ class PackMessagingTest {
     }
 
     @Test
+    void ack_roundTrip() {
+        UUID player = UUID.randomUUID();
+        PackMessage in = PackMessage.ack("lobby", 5L, PACK, player, PackMessaging.NETWORK_PACK_ID);
+        PackMessaging.Decoded out = PackMessaging.decode(PackMessaging.encode(in, "k"), "k");
+        assertEquals(PackMessaging.Auth.VALID, out.auth());
+        assertEquals(PackMessage.Kind.ACK, out.message().kind());
+        assertEquals(player, out.message().player());
+        assertEquals(PACK, out.message().pack());
+    }
+
+    @Test
+    void protocolMismatch_namesTheSideToUpdate() {
+        byte[] good = PackMessaging.encode(PackMessage.publish("a", 1, PACK), "k");
+        assertEquals(PackMessaging.VERSION, good[4], "byte 4 is the protocol version");
+        assertEquals(3, PackMessaging.VERSION);
+
+        byte[] older = good.clone();
+        older[4] = 2;
+        PackMessaging.ProtocolMismatchException old = assertThrows(PackMessaging.ProtocolMismatchException.class,
+                () -> PackMessaging.decode(older, "k"));
+        assertEquals(2, old.peerVersion());
+        assertTrue(old.getMessage().contains("older PackMerger"), old.getMessage());
+        assertTrue(old.getMessage().contains("v2") && old.getMessage().contains("v3"), old.getMessage());
+
+        byte[] newer = good.clone();
+        newer[4] = 4;
+        PackMessaging.ProtocolMismatchException nu = assertThrows(PackMessaging.ProtocolMismatchException.class,
+                () -> PackMessaging.decode(newer, "k"));
+        assertTrue(nu.getMessage().contains("newer PackMerger"), nu.getMessage());
+        assertTrue(nu.getMessage().contains("update this PackMerger"), nu.getMessage());
+    }
+
+    @Test
     void legacyDecoderSeesNoUrlInTheNewFormat() {
         // A 1.2 proxy reads the first UTF string as the URL: the magic makes it empty, so
         // the old proxy ignores the message instead of offering garbage.
