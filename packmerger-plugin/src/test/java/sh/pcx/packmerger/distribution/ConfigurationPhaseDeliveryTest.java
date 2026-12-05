@@ -124,4 +124,14 @@ class ConfigurationPhaseDeliveryTest {
         d.forget(PLAYER);
         assertEquals(JoinAction.SEND, d.atJoin(PLAYER, pack(1), T0));
     }
+
+    @Test
+    void aVariantLoadedWhileConfiguringIsComparedWithThePlayersOwnVariant() {
+        ConfigurationPhaseDelivery d = new ConfigurationPhaseDelivery();
+        d.record(PLAYER, "beef", PACK_ID, Outcome.LOADED, T0);
+        assertEquals(JoinAction.SKIP_LOADED, d.atJoin(PLAYER, "BEEF", PACK_ID, T0));
+        d.record(PLAYER, "beef", PACK_ID, Outcome.LOADED, T0);
+        assertEquals(JoinAction.SEND, d.atJoin(PLAYER, pack(1).sha1Hex(), PACK_ID, T0),
+                "the player's client now maps to another pack");
+    }
 }

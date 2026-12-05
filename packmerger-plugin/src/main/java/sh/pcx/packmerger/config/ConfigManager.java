@@ -271,6 +271,9 @@ public class ConfigManager {
     /** Shared secret for signing/verifying proxy messages (resolved, {@code null} = none). */
     private String proxySecret;
 
+    /** Per-client-version variants ({@code distribution.variants}); empty = off. */
+    private List<VariantBand> variantBands = List.of();
+
     /** Whether to skip the own send when the proxy acknowledges it delivers the same pack. */
     private boolean proxyHandshake;
 
@@ -516,6 +519,7 @@ public class ConfigManager {
                     + var + ", which is not set");
         }
         proxySecret = sh.pcx.packmerger.common.Secrets.resolve(rawProxySecret);
+        variantBands = loadVariantBands(config.getConfigurationSection("distribution.variants"));
         proxyHandshake = config.getBoolean("distribution.proxy-handshake.enabled", false);
         proxyHandshakeTimeoutTicks = Math.max(1, config.getInt("distribution.proxy-handshake.timeout-ticks", 60));
         configurationPhase = config.getBoolean("distribution.configuration-phase.enabled", false);
@@ -874,6 +878,34 @@ public class ConfigManager {
      *         pack offers from a BungeeCord proxy are refused)
      */
     public String getProxySecret() { return proxySecret; }
+
+    /** @return the per-client-version variant bands ({@code distribution.variants}); empty = off */
+    public List<VariantBand> getVariantBands() { return variantBands; }
+
+    private List<VariantBand> loadVariantBands(ConfigurationSection section) {
+        if (section == null) return List.of();
+        List<VariantBand> bands = new ArrayList<>();
+        for (String name : section.getKeys(false)) {
+            ConfigurationSection entry = section.getConfigurationSection(name);
+            if (entry == null) {
+                plugin.getLogger().log(Level.WARNING, "distribution.variants." + name
+                        + " must be a section with 'protocols' and 'pack-format'; it is ignored");
+                continue;
+            }
+            try {
+                bands.add(VariantBand.parse(name, entry.getString("protocols", ""), entry.getInt("pack-format", 0)));
+            } catch (IllegalArgumentException e) {
+                plugin.getLogger().log(Level.WARNING, "distribution.variants." + name + ": " + e.getMessage()
+                        + "; it is ignored");
+            }
+        }
+        if (bands.size() > sh.pcx.packmerger.common.PackMessaging.MAX_VARIANTS) {
+            plugin.getLogger().log(Level.WARNING, "distribution.variants has " + bands.size() + " entries; only the "
+                    + "first " + sh.pcx.packmerger.common.PackMessaging.MAX_VARIANTS + " are used");
+            bands = new ArrayList<>(bands.subList(0, sh.pcx.packmerger.common.PackMessaging.MAX_VARIANTS));
+        }
+        return VariantBand.withoutOverlaps(bands, w -> plugin.getLogger().log(Level.WARNING, w));
+    }
 
     /**
      * @return {@code true} to let the PackMerger proxy plugin deliver the pack: a player is

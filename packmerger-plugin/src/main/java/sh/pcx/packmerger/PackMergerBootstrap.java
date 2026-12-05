@@ -26,6 +26,8 @@ import sh.pcx.packmerger.distribution.PackDistributor;
 import sh.pcx.packmerger.distribution.PackIdentity;
 import sh.pcx.packmerger.distribution.ProxyLink;
 import sh.pcx.packmerger.distribution.PublishedPack;
+import sh.pcx.packmerger.common.PackVariant;
+import sh.pcx.packmerger.merge.VariantBuilder;
 import sh.pcx.packmerger.discovery.ApiPackManager;
 import sh.pcx.packmerger.integration.CompetingHostManager;
 import sh.pcx.packmerger.integration.GeyserFolder;
@@ -456,10 +458,15 @@ public class PackMergerBootstrap implements PackMergerApi {
         return provider;
     }
 
-    /** The URLs players are offered now: never deleted by S3 retention. */
+    /**
+     * The URLs players are offered now (the pack and its variants) and the variant URLs of a
+     * publish in progress: never deleted by S3 retention.
+     */
     private List<String> liveUrls() {
-        String url = getCurrentPackUrl();
-        return url == null ? List.of() : List.of(url);
+        List<String> urls = new ArrayList<>(inFlightUrls);
+        PublishedPack live = publishedPack.get();
+        if (live != null) urls.addAll(live.allUrls());
+        return urls;
     }
 
     /** The record of this instance's S3 uploads ({@code cache/s3-uploads.json}), loaded once. */
@@ -799,10 +806,12 @@ public class PackMergerBootstrap implements PackMergerApi {
                 logger.warning(problem);
                 alertAdmins("[PackMerger] " + problem + " (see /pm status)");
             }
+            List<PackVariant> variants = publishVariants(file, hashHex, outcome.provider());
             PublishedPack record = new PublishedPack(url, hash,
                     PackIdentity.of(configManager.getServerName(), configManager.isProxyNotify()),
-                    Instant.now(), generation);
+                    Instant.now(), generation, variants);
             publishedPack.set(record);
+            inFlightUrls.clear();
 
             boolean isNewPack = !record.sameContentAs(previous);
             logger.upload((republish ? "Pack re-published: " : "Pack uploaded successfully: ") + url);
@@ -814,8 +823,72 @@ public class PackMergerBootstrap implements PackMergerApi {
             distributor.onPublished(isNewPack);
             return record;
         } finally {
+            inFlightUrls.clear();
             publishLock.unlock();
         }
+    }
+
+    /** Variant URLs uploaded by a publish in progress (protected from S3 retention until it ends). */
+    private final java.util.Set<String> inFlightUrls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+
+    /**
+     * Builds and uploads the per-client-version variants ({@code distribution.variants}) of
+     * the pack being published, through the provider that took the pack. Bands the merged
+     * pack's overlays already serve get no zip (they are sent the pack itself). A variant
+     * that fails is left out: its clients get the main pack, and the publish goes on.
+     *
+     * @return the variants with a zip of their own, in config order
+     */
+    private List<PackVariant> publishVariants(File mainFile, String mainSha1, String providerName) {
+        List<sh.pcx.packmerger.config.VariantBand> bands = configManager.getVariantBands();
+        if (bands.isEmpty()) return List.of();
+        UploadProvider provider = providerFor(providerName);
+        if (provider == null) return List.of();
+        com.google.gson.JsonObject mcmeta;
+        try {
+            mcmeta = VariantBuilder.readMcmeta(mainFile);
+        } catch (IOException e) {
+            logger.warning("Could not read pack.mcmeta for the client-version variants (" + e.getMessage()
+                    + "); every client gets the main pack");
+            return List.of();
+        }
+        File dir = new File(getOutputFolder(), ".variants");
+        dir.mkdirs();
+        List<PackVariant> published = new ArrayList<>();
+        java.util.Set<String> current = new java.util.HashSet<>();
+        for (sh.pcx.packmerger.config.VariantBand band : bands) {
+            if (VariantBuilder.plan(mcmeta, band.packFormat()) == VariantBuilder.Plan.SHARED) {
+                logger.debug("Variant " + band.name() + " (format " + band.packFormat()
+                        + "): the merged pack's overlays cover it; those clients get the main pack");
+                continue;
+            }
+            File out = new File(dir, band.name() + ".zip");
+            current.add(out.getName());
+            try {
+                File temp = new File(dir, band.name() + ".zip.tmp");
+                VariantBuilder.build(mainFile, band.packFormat(), temp, configManager.getCompressionLevel());
+                java.nio.file.Files.move(temp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                String sha = bytesToHex(computeSha1(out));
+                String variantUrl = sha.equals(mainSha1) ? null : provider.uploadVariant(out, sha, band.name());
+                if (variantUrl == null) continue; // identical to the main pack
+                inFlightUrls.add(variantUrl);
+                published.add(new PackVariant(band.name(), band.minProtocol(), band.maxProtocol(),
+                        new sh.pcx.packmerger.common.PackInfo(variantUrl, sha)));
+                logger.upload("Variant " + band.name() + " (protocols " + band.minProtocol() + "-" + band.maxProtocol()
+                        + ", format " + band.packFormat() + ") uploaded: " + variantUrl + " (SHA1: " + sha + ")");
+            } catch (Exception e) {
+                logger.warning("Variant " + band.name() + " could not be built or uploaded (" + e.getMessage()
+                        + "); its clients get the main pack");
+            }
+        }
+        // Drop zips of bands that are gone or now served by the main pack.
+        File[] stale = dir.listFiles();
+        if (stale != null) {
+            for (File f : stale) {
+                if (!current.contains(f.getName())) safeDelete(f);
+            }
+        }
+        return List.copyOf(published);
     }
 
     /** Set while presigned URL refreshes fail, so the warning is logged once per streak. */
@@ -840,17 +913,22 @@ public class PackMergerBootstrap implements PackMergerApi {
         try {
             PublishedPack current = publishedPack.get();
             if (current == null) return;
-            for (S3UploadProvider s3 : candidates) {
-                String url = s3.refreshIfDue(current.url(), Instant.now());
-                if (url == null) continue;
-                PublishedPack record = new PublishedPack(url, current.sha1(), current.packId(),
-                        Instant.now(), current.providerGeneration());
-                publishedPack.set(record);
-                presignRefreshFailing = false;
-                logger.upload("Re-signed the presigned S3 URL of the published pack (no re-upload)");
-                if (proxyLink != null) proxyLink.onPublished(record);
-                return;
+            String mainUrl = refreshed(candidates, current.url());
+            List<PackVariant> variants = new ArrayList<>();
+            boolean variantChanged = false;
+            for (PackVariant v : current.variants()) {
+                String url = refreshed(candidates, v.pack().url());
+                variantChanged |= url != null;
+                variants.add(url == null ? v : new PackVariant(v.name(), v.minProtocol(), v.maxProtocol(),
+                        new sh.pcx.packmerger.common.PackInfo(url, v.pack().sha1Hex())));
             }
+            if (mainUrl == null && !variantChanged) return;
+            presignRefreshFailing = false;
+            PublishedPack record = new PublishedPack(mainUrl != null ? mainUrl : current.url(), current.sha1(),
+                    current.packId(), Instant.now(), current.providerGeneration(), variants);
+            publishedPack.set(record);
+            logger.upload("Re-signed the presigned S3 URL(s) of the published pack (no re-upload)");
+            if (proxyLink != null) proxyLink.onPublished(record);
         } catch (Exception e) {
             if (!presignRefreshFailing) {
                 presignRefreshFailing = true;
@@ -860,6 +938,15 @@ public class PackMergerBootstrap implements PackMergerApi {
         } finally {
             publishLock.unlock();
         }
+    }
+
+    /** @return the re-signed URL from the S3 provider that signed {@code url}, or {@code null} if none is due */
+    private static String refreshed(List<S3UploadProvider> providers, String url) throws Exception {
+        for (S3UploadProvider s3 : providers) {
+            String fresh = s3.refreshIfDue(url, Instant.now());
+            if (fresh != null) return fresh;
+        }
+        return null;
     }
 
     /**

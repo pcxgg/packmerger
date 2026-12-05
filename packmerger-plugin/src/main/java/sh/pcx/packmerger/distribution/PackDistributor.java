@@ -52,6 +52,9 @@ public class PackDistributor {
     private final BedrockPlayers bedrockPlayers = new BedrockPlayers();
     private final ConfigurationPhaseDelivery configurationPhase = new ConfigurationPhaseDelivery();
     private final ProxyHandshake proxyHandshake = new ProxyHandshake();
+    private final ClientProtocols clientProtocols = new ClientProtocols();
+    /** Set once the "variants without ViaVersion" notice was logged (reset by reload). */
+    private final java.util.concurrent.atomic.AtomicBoolean warnedNoVia = new java.util.concurrent.atomic.AtomicBoolean();
     /** Set once a player got no acknowledgement in time, so the hint is logged once per reload. */
     private final java.util.concurrent.atomic.AtomicBoolean warnedNoAck = new java.util.concurrent.atomic.AtomicBoolean();
 
@@ -65,6 +68,7 @@ public class PackDistributor {
     public void reloadSettings() {
         tracker.setMaxAttempts(plugin.getConfigManager().getRetryMaxAttempts());
         warnedNoAck.set(false);
+        warnedNoVia.set(false);
         noticeConfigurationPhase();
     }
 
@@ -98,14 +102,15 @@ public class PackDistributor {
         PublishedPack pack = plugin.getPublishedPack();
         if (pack != null && isProxyHandshakeActive()) {
             UUID id = player.getUniqueId();
-            switch (proxyHandshake.check(id, pack.sha1Hex())) {
+            sh.pcx.packmerger.common.PackInfo own = packFor(pack, id);
+            switch (proxyHandshake.check(id, own.sha1Hex())) {
                 case PROXY_DELIVERS -> {
                     tracker.onSent(id);
                     logger.debug("The proxy delivers the pack to " + player.getName() + "; not sending it from here");
                     return;
                 }
                 case DIFFERENT_PACK -> logger.info("The proxy delivers another pack to " + player.getName() + " ("
-                        + proxyHandshake.acknowledgedSha1(id) + ") than this server publishes (" + pack.sha1Hex()
+                        + proxyHandshake.acknowledgedSha1(id) + ") than this server publishes (" + own.sha1Hex()
                         + "); sending this server's pack");
                 case NO_ACK -> {
                     if (warnedNoAck.compareAndSet(false, true)) {
@@ -152,6 +157,16 @@ public class PackDistributor {
 
     /** @return the "Delivery" line of {@code /pm status} */
     public String describeDelivery() {
+        PublishedPack pack = plugin.getPublishedPack();
+        String path = describeDeliveryPath();
+        int bands = plugin.getConfigManager().getVariantBands().size();
+        if (bands == 0) return path;
+        int separate = pack == null ? 0 : pack.variants().size();
+        return path + "; " + bands + " client-version band(s), " + separate + " with a zip of their own"
+                + (clientProtocols.available() ? "" : " (no ViaVersion: this server sends the main pack)");
+    }
+
+    private String describeDeliveryPath() {
         ConfigManager config = plugin.getConfigManager();
         if (!config.isDistributionEnabled()) return "off (distribution.enabled: false)";
         if (isProxyHandshakeActive()) {
@@ -217,7 +232,7 @@ public class PackDistributor {
                 if (pack == null) return null; // sent once the first pack is published
                 if (config.isSkipBedrockPlayers() && bedrockPlayers.isBedrock(player)) return null;
                 logger.debug("Offering the resource pack to " + name + " in the configuration phase");
-                return PackDistributor.this.offerFor(config, pack);
+                return PackDistributor.this.offerFor(config, pack, player);
             }
 
             @Override
@@ -260,17 +275,15 @@ public class PackDistributor {
      *         the published pack, or declined it while configuring)
      */
     public boolean configurationPhaseAtJoin(Player player) {
-        ConfigurationPhaseDelivery.JoinAction action =
-                configurationPhase.atJoin(player.getUniqueId(), plugin.getPublishedPack(), Instant.now());
+        PublishedPack pack = plugin.getPublishedPack();
+        sh.pcx.packmerger.common.PackInfo own = pack == null ? null : packFor(pack, player.getUniqueId());
+        ConfigurationPhaseDelivery.JoinAction action = configurationPhase.atJoin(player.getUniqueId(),
+                own == null ? null : own.sha1Hex(), pack == null ? null : pack.packId(), Instant.now());
         switch (action) {
             case SKIP_LOADED -> {
-                PublishedPack pack = plugin.getPublishedPack();
                 tracker.onSent(player.getUniqueId());
                 logger.debug(player.getName() + " already applied the resource pack in the configuration phase");
-                if (pack != null) {
-                    Bukkit.getPluginManager().callEvent(
-                            new PackSentToPlayerEvent(player, pack.url(), pack.sha1Hex(), false));
-                }
+                Bukkit.getPluginManager().callEvent(new PackSentToPlayerEvent(player, own.url(), own.sha1Hex(), false));
                 return true;
             }
             case SKIP_DECLINED -> {
@@ -283,10 +296,28 @@ public class PackDistributor {
         }
     }
 
-    private PackOffer offerFor(ConfigManager config, PublishedPack pack) {
+    private PackOffer offerFor(ConfigManager config, PublishedPack pack, UUID player) {
         String promptMsg = config.getPromptMessage();
         Component prompt = promptMsg != null && !promptMsg.isEmpty() ? miniMessage.deserialize(promptMsg) : null;
-        return new PackOffer(pack.packId(), pack.url(), pack.sha1Hex(), config.isRequired(), prompt);
+        sh.pcx.packmerger.common.PackInfo own = packFor(pack, player);
+        return new PackOffer(pack.packId(), own.url(), own.sha1Hex(), config.isRequired(), prompt);
+    }
+
+    /**
+     * The pack this player's client gets: the per-client-version variant for their protocol
+     * (from ViaVersion) when one was published, else the main pack.
+     */
+    sh.pcx.packmerger.common.PackInfo packFor(PublishedPack pack, UUID player) {
+        if (pack.variants().isEmpty()) return pack.forProtocol(ClientProtocols.UNKNOWN);
+        if (!clientProtocols.available()) {
+            if (warnedNoVia.compareAndSet(false, true)) {
+                logger.info("distribution.variants is set, but ViaVersion is not installed on this server, so it "
+                        + "can't tell which client version a player has: everyone gets the main pack from this "
+                        + "server. (A PackMerger proxy still picks the variant by the connection's protocol.)");
+            }
+            return pack.forProtocol(ClientProtocols.UNKNOWN);
+        }
+        return pack.forProtocol(clientProtocols.protocolOf(player));
     }
 
     /**
@@ -323,7 +354,7 @@ public class PackDistributor {
     /** Runs on the player's region thread. */
     private void deliver(Player player, ConfigManager config, PublishedPack pack, boolean forced) {
         try {
-            PackOffer offer = offerFor(config, pack);
+            PackOffer offer = offerFor(config, pack, player.getUniqueId());
 
             Platform platform = plugin.getPlatform();
             if (!config.isUseAddResourcePack()) {
@@ -334,8 +365,8 @@ public class PackDistributor {
             platform.sendResourcePack(player, offer);
             tracker.onSent(player.getUniqueId());
 
-            logger.debug("Sent resource pack to " + player.getName() + " (URL: " + pack.url() + ")");
-            Bukkit.getPluginManager().callEvent(new PackSentToPlayerEvent(player, pack.url(), pack.sha1Hex(), forced));
+            logger.debug("Sent resource pack to " + player.getName() + " (URL: " + offer.url() + ")");
+            Bukkit.getPluginManager().callEvent(new PackSentToPlayerEvent(player, offer.url(), offer.sha1Hex(), forced));
         } catch (Exception e) {
             logger.warning("Failed to send resource pack to " + player.getName() + ": " + e.getMessage());
         }

@@ -100,8 +100,8 @@ public final class ProxyLink implements PluginMessageListener, Listener {
         if (!config.isProxyNotify()) return;
         PackInfo info = new PackInfo(pack.url(), pack.sha1Hex());
         byte[] payload = PackMessaging.encode(PackMessage.publish(config.getServerName(),
-                pack.publishedAt().toEpochMilli(), info), config.getProxySecret());
-        if (!relay.publish(pack.url() + "|" + pack.sha1Hex(), pack.url(), payload)) return;
+                pack.publishedAt().toEpochMilli(), info, pack.variants()), config.getProxySecret());
+        if (!relay.publish(relayKey(pack), pack.url(), payload)) return;
 
         // Pick a carrier on the global region; the send itself runs on the player's region.
         plugin.scheduler().runGlobal(() -> {
@@ -119,6 +119,16 @@ public final class ProxyLink implements PluginMessageListener, Listener {
             }
             warnNoListener(players.iterator().next());
         });
+    }
+
+    /** What the proxy has to be told again when it changes: every URL and SHA-1, variants included. */
+    static String relayKey(PublishedPack pack) {
+        StringBuilder key = new StringBuilder(pack.url()).append('|').append(pack.sha1Hex());
+        for (sh.pcx.packmerger.common.PackVariant v : pack.variants()) {
+            key.append('|').append(v.minProtocol()).append('-').append(v.maxProtocol()).append('=')
+                    .append(v.pack().url()).append('|').append(v.pack().sha1Hex());
+        }
+        return key.toString();
     }
 
     @EventHandler(priority = EventPriority.MONITOR)

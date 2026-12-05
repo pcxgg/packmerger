@@ -721,6 +721,44 @@ distribution:
     # Default: 60
     timeout-seconds: 60
 
+  # ---- Per-client-version variants ----
+  # Serve older (or newer) clients that join through ViaVersion/ViaBackwards a pack
+  # built for their own pack format. Each entry names a band of client protocol
+  # numbers and the pack format of those clients. For every band PackMerger decides
+  # after each merge:
+  #   - the merged pack's overlays suffice (the clients read overlays, format 18 /
+  #     1.20.2 and newer, and the merged pack declares their format as supported):
+  #     those clients get the merged pack itself;
+  #   - otherwise a zip of its own is built: the overlays meant for that format are
+  #     applied, and pack.mcmeta declares exactly that format. It is uploaded next
+  #     to the merged pack, with its own SHA-1 and URL.
+  # On this server the client's protocol comes from ViaVersion (soft dependency;
+  # without it everyone gets the merged pack). The PackMerger proxy plugin picks the
+  # variant by the connection's protocol (distribution.proxy-notify relays them).
+  # Players outside every band get the merged pack. Leave empty to turn it off.
+  #
+  # Common protocol numbers and pack formats (Java Edition releases):
+  #   1.20 / 1.20.1   763 / 15      1.21 / 1.21.1     767 / 34
+  #   1.20.2          764 / 18      1.21.2 / 1.21.3   768 / 42
+  #   1.20.3 / 1.20.4 765 / 22      1.21.4            769 / 46
+  #   1.20.5 / 1.20.6 766 / 32      1.21.5            770 / 55
+  #
+  # A separate zip declares one pack format, so give each format its own band (a
+  # range of protocols only when they share the format).
+  #
+  # Example:
+  #   variants:
+  #     legacy:
+  #       protocols: "763"       # 1.20 / 1.20.1 (a number, or an inclusive range "a-b")
+  #       pack-format: 15
+  #     pre-overlay-fix:
+  #       protocols: "765"       # 1.20.3 / 1.20.4
+  #       pack-format: 22
+  #
+  # ADDED in config-version 8.
+  # Default: {} (off)
+  variants: {}
+
   # ---- Self-heal ----
   retry:
     # When a client reports FAILED_DOWNLOAD or DISCARDED for PackMerger's pack, send it

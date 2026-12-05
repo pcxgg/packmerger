@@ -3,6 +3,7 @@ package sh.pcx.packmerger.distribution;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -80,17 +81,25 @@ public final class ConfigurationPhaseDelivery {
     /**
      * Called when the player joins; consumes the remembered answer.
      *
-     * @param published the pack published now, or {@code null}
+     * @param sha1Hex the SHA-1 of the pack the player should have now (the published pack,
+     *                or its variant for the player's client), or {@code null} if none
+     * @param packId  the id it is sent under, or {@code null} if nothing is published
      */
-    public JoinAction atJoin(UUID player, PublishedPack published, Instant now) {
+    public JoinAction atJoin(UUID player, String sha1Hex, UUID packId, Instant now) {
         Answer answer = answers.remove(player);
         if (answer == null || answer.at().plus(EXPIRY).isBefore(now)) return JoinAction.SEND;
         return switch (answer.outcome()) {
             case DECLINED -> JoinAction.SKIP_DECLINED;
-            case LOADED -> published != null && published.sha1Hex().equalsIgnoreCase(String.valueOf(answer.sha1Hex()))
-                    && published.packId().equals(answer.packId()) ? JoinAction.SKIP_LOADED : JoinAction.SEND;
+            case LOADED -> sha1Hex != null && sha1Hex.equalsIgnoreCase(String.valueOf(answer.sha1Hex()))
+                    && Objects.equals(packId, answer.packId()) ? JoinAction.SKIP_LOADED : JoinAction.SEND;
             case FAILED, TIMED_OUT -> JoinAction.SEND;
         };
+    }
+
+    /** {@link #atJoin(UUID, String, UUID, Instant)} for the main pack of {@code published}. */
+    public JoinAction atJoin(UUID player, PublishedPack published, Instant now) {
+        return atJoin(player, published == null ? null : published.sha1Hex(),
+                published == null ? null : published.packId(), now);
     }
 
     /** Drops what is remembered for the player (quit). */
