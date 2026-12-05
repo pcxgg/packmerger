@@ -454,6 +454,7 @@ upload:
 
     # Shared secret for upload authentication.
     # Must match the secret configured on the Polymath server.
+    # ${NAME} reads an environment variable, e.g. secret: "${POLYMATH_SECRET}".
     #
     # Default: ""
     secret: ""

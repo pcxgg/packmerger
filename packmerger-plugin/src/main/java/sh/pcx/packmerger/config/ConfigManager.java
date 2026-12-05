@@ -451,7 +451,13 @@ public class ConfigManager {
 
         // Polymath settings
         polymathServer = config.getString("upload.polymath.server", "");
-        polymathSecret = config.getString("upload.polymath.secret", "");
+        String rawPolymathSecret = config.getString("upload.polymath.secret", "");
+        for (String var : sh.pcx.packmerger.common.Secrets.missingVariables(rawPolymathSecret, System::getenv)) {
+            plugin.getLogger().log(Level.WARNING, "upload.polymath.secret refers to environment variable "
+                    + var + ", which is not set");
+        }
+        String resolvedPolymathSecret = sh.pcx.packmerger.common.Secrets.resolve(rawPolymathSecret);
+        polymathSecret = resolvedPolymathSecret == null ? "" : resolvedPolymathSecret;
         polymathId = config.getString("upload.polymath.id", "");
 
         // S3-compatible upload settings
