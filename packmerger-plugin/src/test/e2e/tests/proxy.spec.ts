@@ -128,11 +128,10 @@ test('proxy handshake: an acknowledged pack is not sent again; without an acknow
   async ({ server, createPlayer, cleanup }) => {
     await enableProxyLink(server, cleanup);
     // enableProxyLink saved the original for cleanup; add the handshake on top.
-    const handshake = /^  proxy-handshake:\n    # Valid values: true, false\n    # Default: false\n    enabled: false$/m;
+    const handshake = /^  proxy-handshake:\n    enabled: false$/m;
     const withLink = readFileSync(CONFIG, 'utf8');
     expect(handshake.test(withLink)).toBe(true);
-    writeFileSync(CONFIG, withLink.replace(handshake,
-      '  proxy-handshake:\n    # Valid values: true, false\n    # Default: false\n    enabled: true'));
+    writeFileSync(CONFIG, withLink.replace(handshake, '  proxy-handshake:\n    enabled: true'));
     const mark = serverLogMark(server);
     await consoleCommand(server, 'pm reload');
     await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${PACK_URL}`, { since: mark, timeout: 20_000 });

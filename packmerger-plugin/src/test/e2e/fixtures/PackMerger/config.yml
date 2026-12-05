@@ -81,6 +81,11 @@ distribution:
   # proxy.spec.ts switches these on (and restores them) to exercise the proxy link.
   proxy-notify: false
   proxy-secret: ""
+  # proxy.spec.ts switches the handshake on (and restores it); comment-free so the
+  # spec's match also holds after Bukkit rewrites the file.
+  proxy-handshake:
+    enabled: false
+    timeout-ticks: 60
 bedrock:
   enabled: false
 validation:
