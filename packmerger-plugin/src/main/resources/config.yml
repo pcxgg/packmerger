@@ -1074,6 +1074,55 @@ validation:
 log-level: "info"
 
 # =============================================================================
+# Notifications (optional)
+# =============================================================================
+
+# Posts operator notices to a Discord webhook. ADDED in config-version 10.
+# Off by default; nothing is sent until enabled: true and webhook-url are set.
+#
+# Events (each true/false):
+#   rollback         a merge failed validation and the previous pack stays live
+#   upload-failure   an upload (merge or re-publish) failed on every provider
+#   hosting-health   the pack is hosted through a fallback, the self-host check
+#                    failed or the self-host URL is not reachable from outside
+#                    (checked on each publish), and again once that clears
+#   publish          a pack with new content was published (off by default)
+#
+# Posts run in the background, never on the server thread. Rate limits: one
+# message per event every 'per-event-seconds' (later ones are counted and the
+# count is added to the next one) and at most 'max-per-minute' in total; a
+# Discord 429 pauses sending for the time Discord asks. Mentions in messages are
+# disabled, so error texts cannot ping anyone.
+#
+# Templates use {placeholders}: {server} everywhere; rollback {errors}
+# {warnings}; upload-failure {error}; hosting-problem {detail};
+# hosting-recovered {provider}; publish {sha1} {url} {provider} ({url} has its
+# query string removed). Discord markdown and :emoji: work. Unknown
+# placeholders become empty. Leave a template out to use the default.
+#
+# webhook-url accepts "${VAR_NAME}" to read it from an environment variable, so
+# the token does not have to sit in this file. It must be an https:// URL.
+notifications:
+  discord:
+    enabled: false
+    webhook-url: ""
+    username: "PackMerger"
+    events:
+      rollback: true
+      upload-failure: true
+      hosting-health: true
+      publish: false
+    rate-limit:
+      per-event-seconds: 300
+      max-per-minute: 10
+#    templates:
+#      rollback: ":warning: **{server}**: the merged pack failed validation ({errors} errors, {warnings} warnings); the previous pack stays live."
+#      upload-failure: ":x: **{server}**: pack upload failed; players keep the previous pack. {error}"
+#      hosting-problem: ":warning: **{server}**: {detail}"
+#      hosting-recovered: ":white_check_mark: **{server}**: pack hosting is healthy again ({provider})."
+#      publish: ":package: **{server}**: published pack `{sha1}` through {provider}."
+
+# =============================================================================
 # Update Check
 # =============================================================================
 

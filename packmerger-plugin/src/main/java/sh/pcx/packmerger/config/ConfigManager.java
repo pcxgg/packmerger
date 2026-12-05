@@ -547,6 +547,8 @@ public class ConfigManager {
         configurationPhaseTimeoutSeconds = Math.max(1,
                 config.getInt("distribution.configuration-phase.timeout-seconds", 60));
 
+        discordSettings = loadDiscordSettings(config.getConfigurationSection("notifications.discord"));
+
         // Remote packs — optional
         remotePacks.clear();
         ConfigurationSection remoteSection = config.getConfigurationSection("remote-packs");
@@ -923,6 +925,47 @@ public class ConfigManager {
      *         pack offers from a BungeeCord proxy are refused)
      */
     public String getProxySecret() { return proxySecret; }
+
+    /** {@code notifications.discord}, resolved. */
+    private sh.pcx.packmerger.notify.DiscordNotifier.Settings discordSettings =
+            sh.pcx.packmerger.notify.DiscordNotifier.Settings.OFF;
+
+    /** @return the Discord webhook settings ({@code notifications.discord}); never {@code null} */
+    public sh.pcx.packmerger.notify.DiscordNotifier.Settings getDiscordSettings() { return discordSettings; }
+
+    private sh.pcx.packmerger.notify.DiscordNotifier.Settings loadDiscordSettings(ConfigurationSection s) {
+        if (s == null || !s.getBoolean("enabled", false)) {
+            return sh.pcx.packmerger.notify.DiscordNotifier.Settings.OFF;
+        }
+        String rawUrl = s.getString("webhook-url", "");
+        for (String var : sh.pcx.packmerger.common.Secrets.missingVariables(rawUrl, System::getenv)) {
+            plugin.getLogger().log(Level.WARNING, "notifications.discord.webhook-url refers to environment variable "
+                    + var + ", which is not set");
+        }
+        String url = sh.pcx.packmerger.common.Secrets.resolve(rawUrl);
+        if (url == null) {
+            plugin.getLogger().log(Level.WARNING,
+                    "notifications.discord is enabled but webhook-url is empty; no notifications are sent");
+        } else if (!url.startsWith("https://")) {
+            plugin.getLogger().log(Level.WARNING,
+                    "notifications.discord.webhook-url must be an https:// URL; no notifications are sent");
+            url = null;
+        }
+        java.util.Map<sh.pcx.packmerger.notify.DiscordNotifier.Event, Boolean> events =
+                new java.util.EnumMap<>(sh.pcx.packmerger.notify.DiscordNotifier.Event.class);
+        java.util.Map<sh.pcx.packmerger.notify.DiscordNotifier.Event, String> templates =
+                new java.util.EnumMap<>(sh.pcx.packmerger.notify.DiscordNotifier.Event.class);
+        for (sh.pcx.packmerger.notify.DiscordNotifier.Event e : sh.pcx.packmerger.notify.DiscordNotifier.Event.values()) {
+            boolean def = e != sh.pcx.packmerger.notify.DiscordNotifier.Event.PUBLISH;
+            events.put(e, s.getBoolean("events." + e.toggleKey(), def));
+            String t = s.getString("templates." + e.templateKey());
+            if (t != null && !t.isBlank()) templates.put(e, t);
+        }
+        String username = s.getString("username", "PackMerger");
+        return new sh.pcx.packmerger.notify.DiscordNotifier.Settings(true, url, username, events, templates,
+                java.time.Duration.ofSeconds(Math.max(0, s.getLong("rate-limit.per-event-seconds", 300))),
+                Math.max(0, s.getInt("rate-limit.max-per-minute", 10)));
+    }
 
     /** @return the per-client-version variant bands ({@code distribution.variants}); empty = off */
     public List<VariantBand> getVariantBands() { return variantBands; }

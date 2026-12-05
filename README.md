@@ -31,6 +31,7 @@ A Paper plugin that merges multiple Minecraft resource packs into a single pack,
 - **In-game priority reordering** — `/pm priority up|down|top|bottom|set <pack>` edits `config.yml` and re-merges live
 - **Profiles / presets** — swap whole pack compositions atomically for seasonal events or A/B tests via `/pm profile switch <name>`
 - **Remote pack sources** — declare HTTPS URLs in config; PackMerger downloads and caches into `packs/.remote-cache/`, honors ETag / Last-Modified, supports bearer + basic auth with env-var substitution
+- **Discord webhook notifications** — rollbacks, upload failures, hosting problems and (optionally) publishes, templated and rate-limited
 - **Multiple upload providers** — self-hosted HTTP, Polymath, or any S3-compatible object store (AWS S3 / Cloudflare R2 / Backblaze B2) with content-addressed keys, retention, and optional presigned URLs
 - **Bedrock / Geyser conversion** (opt-in, experimental) — converts the merged pack's custom item icons into a Bedrock pack + Geyser custom-item mappings so Bedrock players see the same custom items, with optional auto-deploy into Geyser's folders
 - **Network-wide distribution** (optional) — companion proxy plugins for Velocity (`packmerger-velocity`) and BungeeCord (`packmerger-bungee`) offer the merged pack from the proxy, one pack for the network or each backend's own; backends push updates over an HMAC-signed plugin channel, the proxy remembers the last pack across restarts and swaps it in place for online players
@@ -283,6 +284,30 @@ distribution:
   proxy-handshake:
     enabled: false                 # Send only if the proxy doesn't acknowledge delivering the same pack (needs proxy-secret)
     timeout-ticks: 60              # How long to wait for the proxy's acknowledgement
+```
+
+### Discord Notifications
+
+`notifications.discord` (off by default) posts to a Discord webhook when a
+merge is rolled back after failed validation, an upload fails, pack hosting
+has a problem (fallback provider, failed self-host check, unreachable
+self-host URL; checked on each publish) or recovers, and, if you switch it on,
+when a pack with new content is published. Messages are sent in the
+background, use templates with `{server}`, `{error}`, `{sha1}` and similar
+placeholders, never ping anyone, and are rate-limited (one per event every
+`per-event-seconds`, 300 by default, and `max-per-minute`, 10). `webhook-url`
+accepts `${ENV_VAR}`.
+
+```yaml
+notifications:
+  discord:
+    enabled: true
+    webhook-url: "${PACKMERGER_DISCORD_WEBHOOK}"
+    events:
+      rollback: true
+      upload-failure: true
+      hosting-health: true
+      publish: false
 ```
 
 ### Logging

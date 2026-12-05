@@ -238,6 +238,16 @@ public class PackMergerBootstrap implements PackMergerApi {
         // Initialize the colored console logger after config is loaded
         logger = new PluginLogger(this, configManager.getLogLevel());
 
+        // Discord webhook notices (notifications.discord); posts run on the async scheduler.
+        discord = sh.pcx.packmerger.notify.DiscordNotifier.http(task -> {
+            try {
+                platform.scheduler().runAsync(task);
+            } catch (RuntimeException e) {
+                logger.debug("Discord notice not sent (scheduler unavailable): " + e.getMessage());
+            }
+        }, message -> logger.warning(message));
+        discord.configure(configManager.getDiscordSettings());
+
         // Initialize player-facing messages
         messageManager = new MessageManager(this);
         messageManager.load();
@@ -675,6 +685,9 @@ public class PackMergerBootstrap implements PackMergerApi {
                     safeDelete(PackMergeEngine.provenanceSidecar(tempOutputFile));
                     restoreProvenanceFrom(finalOutputFile);
                     Bukkit.getPluginManager().callEvent(new PackValidationFailedEvent(validationResult, true));
+                    notifyDiscord(sh.pcx.packmerger.notify.DiscordNotifier.Event.ROLLBACK,
+                            "errors", String.valueOf(validationResult.errors()),
+                            "warnings", String.valueOf(validationResult.warnings()));
                     if (sender != null) {
                         send(sender, messageManager.getMessage("merge.failed",
                                 "error", "validation failed; previous pack preserved"));
@@ -796,6 +809,8 @@ public class PackMergerBootstrap implements PackMergerApi {
                         + (publishedPack.get() == null ? " (none yet)" : ""), e);
                 lastUploadAttempt = new UploadAttempt(Instant.now(), false, String.valueOf(e.getMessage()));
                 Bukkit.getPluginManager().callEvent(new PackUploadFailedEvent(e));
+                notifyDiscord(sh.pcx.packmerger.notify.DiscordNotifier.Event.UPLOAD_FAILURE,
+                        "error", String.valueOf(e.getMessage()));
                 if (sender != null) {
                     send(sender, messageManager.getMessage("merge.upload-failed",
                                     "error", e.getMessage()));
@@ -1055,6 +1070,11 @@ public class PackMergerBootstrap implements PackMergerApi {
             recordPublishedManifest(file, hashHex, record.publishedAt());
 
             boolean isNewPack = !record.sameContentAs(previous);
+            if (discord != null) discord.hostingState(getHostingProblem(), discordValues("provider", outcome.provider()));
+            if (isNewPack) {
+                notifyDiscord(sh.pcx.packmerger.notify.DiscordNotifier.Event.PUBLISH, "sha1", hashHex,
+                        "url", RemotePackManager.redactUrl(url), "provider", outcome.provider());
+            }
             logger.upload((republish ? "Pack re-published: " : "Pack uploaded successfully: ") + url);
             Bukkit.getPluginManager().callEvent(new PackUploadedEvent(url, hash));
             // Relay to the proxy (distribution.proxy-notify); ProxyLink only sends a pack
@@ -1067,6 +1087,28 @@ public class PackMergerBootstrap implements PackMergerApi {
             inFlightUrls.clear();
             publishLock.unlock();
         }
+    }
+
+    /** Discord webhook notices ({@code notifications.discord}). */
+    private sh.pcx.packmerger.notify.DiscordNotifier discord;
+
+    /** @return the Discord notifier, or {@code null} before onEnable */
+    public sh.pcx.packmerger.notify.DiscordNotifier getDiscordNotifier() { return discord; }
+
+    /** Placeholder values for a Discord notice: {@code server} plus {@code keyValues} pairs. */
+    private Map<String, String> discordValues(String... keyValues) {
+        Map<String, String> values = new java.util.HashMap<>();
+        values.put("server", configManager.getServerName() == null || configManager.getServerName().isBlank()
+                ? "server" : configManager.getServerName());
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            values.put(keyValues[i], keyValues[i + 1] == null ? "" : keyValues[i + 1]);
+        }
+        return values;
+    }
+
+    /** Queues a Discord notice if {@code notifications.discord} has the event on (never blocks). */
+    private void notifyDiscord(sh.pcx.packmerger.notify.DiscordNotifier.Event event, String... keyValues) {
+        if (discord != null) discord.notify(event, discordValues(keyValues));
     }
 
     /** Remembers what each published pack contained, for {@code /pm diff}. */
@@ -1236,6 +1278,8 @@ public class PackMergerBootstrap implements PackMergerApi {
                 logger.error("Could not re-publish the existing merged pack on " + reason + ": "
                         + e.getMessage(), e);
                 Bukkit.getPluginManager().callEvent(new PackUploadFailedEvent(e));
+                notifyDiscord(sh.pcx.packmerger.notify.DiscordNotifier.Event.UPLOAD_FAILURE,
+                        "error", String.valueOf(e.getMessage()));
             } finally {
                 if (stable != null) stable.delete();
             }
@@ -1327,6 +1371,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         configManager.load();
         messageManager.load();
         logger.setLevel(configManager.getLogLevel());
+        if (discord != null) discord.configure(configManager.getDiscordSettings());
         if (distributor != null) distributor.reloadSettings();
         if (proxyLink != null) proxyLink.reloadSettings();
         ensureVanillaAssets();
