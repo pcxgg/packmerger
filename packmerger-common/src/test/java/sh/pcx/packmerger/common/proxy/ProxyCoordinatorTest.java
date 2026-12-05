@@ -132,6 +132,33 @@ class ProxyCoordinatorTest {
     }
 
     @Test
+    void newUrlForTheSamePack_isStoredButNotOfferedAgain() throws IOException {
+        writeConfig("secret=k");
+        ProxyCoordinator c = start();
+        UUID p = UUID.randomUUID();
+        PackInfo signed1 = new PackInfo("https://s3/b/aa01.zip?sig=1", "aa01");
+        PackInfo signed2 = new PackInfo("https://s3/b/aa01.zip?sig=2", "aa01");
+        c.onBackendMessage("lobby", publish(signed1, 1, "k"));
+        assertEquals(signed1, c.nextOffer(p, null));
+
+        ProxyCoordinator.Result resigned = c.onBackendMessage("lobby", publish(signed2, 2, "k"));
+        assertTrue(resigned.accepted());
+        assertFalse(resigned.changed(), "same bytes: online players are not offered it again");
+        assertEquals(signed2, c.networkPack(), "the new URL is used from now on");
+        assertNull(c.nextOffer(p, "survival"), "a player who has the pack keeps it");
+        c.forget(p);
+        assertEquals(signed2, c.nextOffer(p, null), "new sessions get the new URL");
+    }
+
+    @Test
+    void packsWithoutSha1_areTrackedByUrl() throws IOException {
+        writeConfig("secret=k");
+        ProxyCoordinator c = start();
+        assertTrue(c.onBackendMessage("lobby", publish(new PackInfo("https://a/x.zip", ""), 1, "k")).changed());
+        assertTrue(c.onBackendMessage("lobby", publish(new PackInfo("https://a/y.zip", ""), 2, "k")).changed());
+    }
+
+    @Test
     void offers_oncePerSession_andAgainAfterAnUpdate() throws IOException {
         writeConfig("secret=k");
         ProxyCoordinator c = start();

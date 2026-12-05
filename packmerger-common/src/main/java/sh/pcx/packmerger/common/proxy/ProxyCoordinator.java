@@ -54,7 +54,7 @@ public final class ProxyCoordinator {
     private final Log log;
     private ProxyState state = new ProxyState();
 
-    /** Player -> {@code url|sha1} of the pack last offered in this session. */
+    /** Player -> {@link #offerKey} of the pack last offered in this session. */
     private final Map<UUID, String> offered = new ConcurrentHashMap<>();
     /** Pairs of servers already warned about publishing competing network packs. */
     private final Set<String> conflictWarned = new HashSet<>();
@@ -160,7 +160,7 @@ public final class ProxyCoordinator {
         boolean changed;
         if (settings.mode() == ProxySettings.Mode.NETWORK) {
             ProxyState.Entry previous = state.network;
-            changed = previous == null || !key(previous.pack()).equals(key(msg.pack()));
+            changed = previous == null || !offerKey(previous.pack()).equals(offerKey(msg.pack()));
             if (changed && previous != null && settings.acceptFrom().isEmpty()
                     && !previous.source().equals(server) && !CONFIG_SOURCE.equals(previous.source())) {
                 String pair = previous.source() + "|" + server;
@@ -172,11 +172,12 @@ public final class ProxyCoordinator {
             }
             state.network = entry;
         } else {
-            changed = previousForServer == null || !key(previousForServer.pack()).equals(key(msg.pack()));
+            changed = previousForServer == null
+                    || !offerKey(previousForServer.pack()).equals(offerKey(msg.pack()));
         }
         state.servers.put(server, entry);
         save();
-        String detail = (changed ? "pack updated from " : "pack unchanged from ") + server + " -> " + msg.pack().url();
+        String detail = (changed ? "pack updated from " : "same pack from ") + server + " -> " + msg.pack().url();
         return new Result(true, changed, detail);
     }
 
@@ -189,7 +190,7 @@ public final class ProxyCoordinator {
     public PackInfo nextOffer(UUID player, String server) {
         PackInfo pack = packFor(server);
         if (pack == null || !pack.hasUrl()) return null;
-        String key = key(pack);
+        String key = offerKey(pack);
         String previous = offered.put(player, key);
         return key.equals(previous) ? null : pack;
     }
@@ -227,7 +228,19 @@ public final class ProxyCoordinator {
         }
     }
 
-    /** {@code url|sha1}, the identity of a pack as the client sees it. */
+    /**
+     * What decides whether a player needs a pack (again): its SHA-1, or its URL when it has
+     * none. A new URL for the same bytes (a re-signed presigned URL, another host) is stored
+     * and used for later offers, but players who already have that pack are not offered it
+     * again.
+     */
+    static String offerKey(PackInfo pack) {
+        String sha = pack.sha1Hex();
+        return sha != null && !sha.isEmpty() ? "sha1:" + sha.toLowerCase(java.util.Locale.ROOT)
+                : "url:" + (pack.url() == null ? "" : pack.url());
+    }
+
+    /** {@code url|sha1}, the identity of the configured pack (config.properties edits). */
     static String key(PackInfo pack) {
         return (pack.url() == null ? "" : pack.url()) + "|" + (pack.sha1Hex() == null ? "" : pack.sha1Hex());
     }
