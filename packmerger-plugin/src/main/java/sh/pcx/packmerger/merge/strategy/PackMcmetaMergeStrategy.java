@@ -200,11 +200,25 @@ public class PackMcmetaMergeStrategy implements MergeStrategy {
         return null;
     }
 
-    /** The format range an overlay entry declares, in a canonical, comparable form. */
+    /**
+     * The format range an overlay entry applies to, in a canonical, comparable form.
+     * A field the entry leaves out is filled in from the fields it does declare, the
+     * way {@link #completeOverlayFormats} would fill it: {@code formats} from
+     * {@code min_format}/{@code max_format} (capped at {@value #LAST_LEGACY_FORMAT} when
+     * the range reaches legacy clients), and {@code min_format}/{@code max_format} from
+     * {@code formats}. So {@code {min_format: 84, max_format: 97}} and the same bounds
+     * plus {@code formats: {min_inclusive: 84, max_inclusive: 97}} are one range, and the
+     * entries dedupe instead of listing the directory twice.
+     */
     private static String overlayRangeSignature(JsonObject entry) {
         int[] formats = readIntRange(entry.get(FORMATS));
         Integer min = readMajor(entry.get(MIN_FORMAT));
         Integer max = readMajor(entry.get(MAX_FORMAT));
+        if (min == null && formats != null) min = formats[0];
+        if (max == null && formats != null) max = formats[1];
+        if (formats == null && min != null && max != null && min <= max) {
+            formats = new int[] { min, min <= LAST_LEGACY_FORMAT ? Math.min(max, LAST_LEGACY_FORMAT) : max };
+        }
         return (formats == null ? "-" : formats[0] + ".." + formats[1]) + "|"
                 + (min == null ? "-" : min) + "|" + (max == null ? "-" : max);
     }

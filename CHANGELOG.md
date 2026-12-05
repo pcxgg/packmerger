@@ -15,7 +15,7 @@ Availability and safety fixes. No new settings beyond `merge.limits` (config-ver
 - **`/pm reload` no longer blocks the main thread.** Config reload, restarting the self-host server and re-fetching remote packs run on the async scheduler; a second reload while one runs is refused, the sender is told when the config is reloaded or why it failed, and the provider is not swapped under an upload in progress.
 - Proxy (Velocity/BungeeCord): a new URL for the same pack (same SHA-1) is stored and used for new sessions, but online players are no longer offered the pack again.
 - `sounds.json`: `"replace": true` in the higher-priority pack discards the lower pack's sounds; a malformed event no longer throws.
-- `pack.mcmeta`: overlay entries that use one directory for different format ranges are all kept; a custom `packs/pack.mcmeta` keeps the merged `overlays` and `filter`; the generated default declares the running server's pack format instead of 46.
+- `pack.mcmeta`: overlay entries that use one directory for different format ranges are all kept (one range written with different fields, such as `formats` plus `min_format`/`max_format` against `min_format`/`max_format` alone, is still one entry); a custom `packs/pack.mcmeta` keeps the merged `overlays` and `filter`; the generated default declares the running server's pack format instead of 46.
 - Font glyphs defined by two packs are reported as a collision naming both.
 - **Merge size caps** (`merge.limits`, config-version 7): `max-entry-size-mb` (128), `max-total-size-mb` (1024), `max-entries` (200000), `max-remote-download-mb` (512). A pack over a cap, or one that cannot be read, is left out whole instead of half-applied, and `/pm merge` names it.
 - Zip entries with a `..` path segment are skipped.

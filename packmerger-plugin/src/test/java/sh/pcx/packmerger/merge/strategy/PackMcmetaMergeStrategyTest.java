@@ -90,6 +90,38 @@ class PackMcmetaMergeStrategyTest {
     }
 
     @Test
+    void overlays_entries_dedup_whenOneSideSpellsTheSameRangeWithExtraFields() {
+        JsonObject high = JsonMerger.parseJson("""
+                {
+                  "overlays": {
+                    "entries": [
+                      { "directory": "pm_overlay", "min_format": 84, "max_format": 97 }
+                    ]
+                  }
+                }""");
+        JsonObject low = JsonMerger.parseJson("""
+                {
+                  "overlays": {
+                    "entries": [
+                      { "directory": "pm_legacy", "formats": [46, 64], "min_format": 46, "max_format": 64 },
+                      { "directory": "pm_overlay", "formats": { "min_inclusive": 84, "max_inclusive": 97 },
+                        "min_format": 84, "max_format": 97 }
+                    ]
+                  }
+                }""");
+        List<String> warnings = new ArrayList<>();
+
+        JsonArray entries = strategy.merge(high, low, new MergeContext("pack.mcmeta", warnings::add))
+                .getAsJsonObject("overlays")
+                .getAsJsonArray("entries");
+
+        assertEquals(2, entries.size(), "the same range written two ways is one entry: " + entries);
+        assertEquals("pm_overlay", entries.get(0).getAsJsonObject().get("directory").getAsString());
+        assertEquals("pm_legacy", entries.get(1).getAsJsonObject().get("directory").getAsString());
+        assertTrue(warnings.isEmpty(), "an equivalent range is not a conflict: " + warnings);
+    }
+
+    @Test
     void overlays_entries_sameDirectoryDifferentRanges_bothKeptAndWarned() {
         JsonObject high = JsonMerger.parseJson("""
                 {
