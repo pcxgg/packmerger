@@ -8,7 +8,7 @@ plugins {
 // The shipped jar takes the module name: packmerger-plugin-<version>.jar.
 
 java {
-    // Minecraft / Paper 26.x requires Java 25.
+    // Built with JDK 25; the bytecode targets Java 21 (options.release below) for Paper 1.21.4.
     toolchain {
         languageVersion = JavaLanguageVersion.of(25)
     }
@@ -159,6 +159,8 @@ tasks.named('processResources') {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+    // Paper 1.21.4 runs on Java 21; Paper 26.x on Java 25 runs this bytecode too.
+    options.release = 21
 }
 
 // End-to-end tests: plugwright boots a real Paper server with the shaded jar and
