@@ -4,6 +4,27 @@ All notable changes to PackMerger are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.3.1] - Unreleased
+
+Availability and safety fixes. No new settings beyond `merge.limits` (config-version 7).
+
+### Fixed
+- **The plugin loads without Maven Central.** The S3 SDK (MinIO and its ~13 MB of dependencies) is no longer downloaded in `onLoad` on the main thread for every server. It is fetched only when `upload.provider` or `upload.fallback` uses S3, in the background, and a failed download now fails only S3 uploads (with the reason, retried on the next upload) instead of the whole plugin.
+- **Presigned S3 URLs no longer expire.** With `acl: "private"` the published URL is re-signed once half of `presign-duration-hours` has passed, without uploading the pack again; joining players, self-heal resends and the proxy relay get the new URL. `presign-duration-hours` is capped at 168 (the S3 limit).
+- **S3 retention no longer deletes other servers' packs.** It deleted every `.zip` under `path-prefix` beyond the newest `keep-latest`, so servers sharing a bucket (the default prefix is empty) deleted each other's live packs. It now deletes only objects this server uploaded (recorded in `cache/s3-uploads.json` and checked against the object's uploader metadata), never the object behind the pack currently offered. When another server already owns the same `<sha1>.zip`, this server uploads to `<sha1>-<instance>.zip` instead. Objects uploaded before 1.3.1 are not in the record and are left alone.
+- **`/pm reload` no longer blocks the main thread.** Config reload, restarting the self-host server and re-fetching remote packs run on the async scheduler; a second reload while one runs is refused, the sender is told when the config is reloaded or why it failed, and the provider is not swapped under an upload in progress.
+- Proxy (Velocity/BungeeCord): a new URL for the same pack (same SHA-1) is stored and used for new sessions, but online players are no longer offered the pack again.
+- `sounds.json`: `"replace": true` in the higher-priority pack discards the lower pack's sounds; a malformed event no longer throws.
+- `pack.mcmeta`: overlay entries that use one directory for different format ranges are all kept; a custom `packs/pack.mcmeta` keeps the merged `overlays` and `filter`; the generated default declares the running server's pack format instead of 46.
+- Font glyphs defined by two packs are reported as a collision naming both.
+- **Merge size caps** (`merge.limits`, config-version 7): `max-entry-size-mb` (128), `max-total-size-mb` (1024), `max-entries` (200000), `max-remote-download-mb` (512). A pack over a cap, or one that cannot be read, is left out whole instead of half-applied, and `/pm merge` names it.
+- Zip entries with a `..` path segment are skipped.
+- An unparsable higher-priority JSON file now wins as-is instead of being overwritten by the lower packs' merged JSON.
+- Validation: `pack-format-check: "warn"` is a warning whatever the drift (it raised an error for drift above 1, which with rollback discarded every merge after a server upgrade); a non-object `pack.mcmeta` is an error instead of an exception; missing-texture/model warnings skip `minecraft:` references the pack set does not ship, so `fail-on-warnings` is usable; an unknown newer server version is reported once.
+
+### Removed
+- The unused commons-compress dependency.
+
 ## [1.3.0] - 2026-10-13
 
 Delivery reliability: every player gets the pack, every time, and the pack that is

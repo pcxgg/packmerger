@@ -606,7 +606,10 @@ upload:
     # Default: "content-addressed"
     key-strategy: "content-addressed"
 
-    # When acl is "private", URLs are presigned with this lifetime.
+    # When acl is "private", URLs are presigned with this lifetime (at most 168,
+    # the 7-day limit of S3 signatures). PackMerger re-signs the published URL
+    # once half of this has passed, without uploading the pack again, so it
+    # never expires while it is being offered.
     # Ignored when acl is "public-read".
     presign-duration-hours: 24
 
