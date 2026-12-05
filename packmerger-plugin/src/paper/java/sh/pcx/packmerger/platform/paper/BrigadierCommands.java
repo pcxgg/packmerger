@@ -48,7 +48,9 @@ final class BrigadierCommands {
                 case ARGUMENT -> switch (child.type()) {
                     case STRING -> Commands.argument(child.name(), StringArgumentType.string());
                     case INTEGER -> Commands.argument(child.name(), IntegerArgumentType.integer(child.min()));
-                    case PLAYER -> Commands.argument(child.name(), ArgumentTypes.player());
+                    // players(), not player(): PLAYER may match several (/pm apply @a); single-player
+                    // commands such as /pm preview check the count themselves.
+                    case PLAYER -> Commands.argument(child.name(), ArgumentTypes.players());
                 };
             };
             build(childBuilder, child);

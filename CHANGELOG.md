@@ -32,6 +32,9 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Folia: the `notify` on-new-pack broadcast and the admin hosting alert check permissions and send messages on each player's own region instead of an upload thread.
 - Hot reload: running out of OS file-watch handles (Linux inotify limits) is logged as a warning that names the sysctl settings, not as an error with a stack trace.
 
+### Fixed
+- `/pm apply @a` (and any selector matching several players) failed on Paper and Folia with "Only one player is allowed": the Brigadier argument accepted a single player. It now takes several, as Spigot already did; `/pm preview` still requires exactly one.
+
 ## [1.3.1] - Unreleased
 
 Availability and safety fixes. No new settings beyond `merge.limits` (config-version 7).
