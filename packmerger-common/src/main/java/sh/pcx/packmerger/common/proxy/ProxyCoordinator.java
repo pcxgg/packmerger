@@ -5,7 +5,6 @@ import sh.pcx.packmerger.common.PackMessage;
 import sh.pcx.packmerger.common.PackMessaging;
 
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Map;
@@ -27,8 +26,11 @@ import java.util.concurrent.ConcurrentHashMap;
  */
 public final class ProxyCoordinator {
 
-    /** The resource-pack UUID the proxy offers its pack under (stable, so updates replace it). */
-    public static final UUID PACK_ID = UUID.nameUUIDFromBytes("packmerger:proxy".getBytes(StandardCharsets.UTF_8));
+    /**
+     * The resource-pack UUID the proxy offers its pack under (stable, so updates replace it).
+     * Backends in the network send their own pack under the same id.
+     */
+    public static final UUID PACK_ID = PackMessaging.NETWORK_PACK_ID;
 
     /** Source name recorded for the pack from config.properties. */
     public static final String CONFIG_SOURCE = "config.properties";

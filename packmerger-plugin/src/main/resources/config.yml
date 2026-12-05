@@ -667,7 +667,8 @@ distribution:
   prompt-message: ""
 
   # PackMerger sends its pack under one stable UUID per server (derived from
-  # server-name), so sending it again always replaces PackMerger's own pack and never
+  # server-name; with proxy-notify on, the network UUID the PackMerger proxy plugin
+  # uses), so sending it again always replaces PackMerger's own pack and never
   # stacks a second copy. Packs from a proxy or other plugins are never removed
   # (before 1.3.0, false cleared ALL of the player's server packs).
   #   false — PackMerger first removes its own previous pack, then sends the new one
@@ -745,7 +746,9 @@ distribution:
   # player who joins (plugin messages need a connected player).
   #
   # When the proxy distributes the pack, set distribution.enabled: false on the
-  # backends, or players get it twice (PackMerger warns about this on startup).
+  # backends, or players are offered it twice (PackMerger warns about this on
+  # startup). With proxy-notify on, the backend uses the proxy's pack UUID, so the
+  # second offer replaces the first instead of stacking a second copy.
   # See the README section "Proxy (Velocity / BungeeCord)".
   #
   # Valid values: true, false

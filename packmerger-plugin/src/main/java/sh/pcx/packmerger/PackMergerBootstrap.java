@@ -787,7 +787,8 @@ public class PackMergerBootstrap implements PackMergerApi {
                 alertAdmins("[PackMerger] " + problem + " (see /pm status)");
             }
             PublishedPack record = new PublishedPack(url, hash,
-                    PackIdentity.forServer(configManager.getServerName()), Instant.now(), generation);
+                    PackIdentity.of(configManager.getServerName(), configManager.isProxyNotify()),
+                    Instant.now(), generation);
             publishedPack.set(record);
 
             boolean isNewPack = !record.sameContentAs(previous);

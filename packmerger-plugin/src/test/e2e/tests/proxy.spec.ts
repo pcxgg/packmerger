@@ -97,14 +97,14 @@ test('a signed proxy offer is sent to the player; forged or misdirected offers a
       player: target, packId: PROXY_PACK_ID, required: false, prompt: '',
     }, secret);
 
-    // Valid: sent under the proxy's pack id, next to (not instead of) this server's own pack.
+    // Valid: sent under the network pack id, which this server also uses for its own pack while
+    // proxy-notify is on, so the proxy's offer replaces it in place instead of stacking a copy.
     const next = nextResourcePackOffer(player.bot, 10_000);
     sendChannelMessage(player.bot, offer(SECRET));
     const proxied = await next;
     expect(proxied.uuid).toBe(PROXY_PACK_ID);
     expect(proxied.url).toBe(url);
     expect(proxied.hash).toBe(own.hash);
-    expect(proxied.uuid).not.toBe(own.uuid);
     await expect(server).toHaveReceivedMessage(`[proxy] sending the proxy's pack to ${player.username}: ${url}`);
     await expect(server).toHaveReceivedMessage('[proxy] the proxy asks this server to send the network pack, '
       + 'and this server also sends its own (distribution.enabled: true)');

@@ -20,6 +20,16 @@ class PackIdentityTest {
     }
 
     @Test
+    void backendInAProxyNetworkUsesTheProxysPackId() {
+        UUID network = PackIdentity.of("lobby", true);
+        assertEquals(sh.pcx.packmerger.common.proxy.ProxyCoordinator.PACK_ID, network);
+        assertEquals(network, PackIdentity.of("survival", true), "one id across the network");
+        assertEquals(UUID.nameUUIDFromBytes("packmerger:proxy".getBytes(StandardCharsets.UTF_8)), network,
+                "the id proxies already use must not change");
+        assertEquals(PackIdentity.forServer("lobby"), PackIdentity.of("lobby", false));
+    }
+
+    @Test
     void uuidDoesNotDependOnPackContent() {
         // Two different packs on the same server share one id, so a resend replaces
         // the old pack instead of stacking a second one.

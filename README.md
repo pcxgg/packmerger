@@ -564,9 +564,10 @@ backend's own pack when a player connects to it (backends that never published o
 `url=`).
 
 **Avoid the double send.** When the proxy distributes the pack, set
-`distribution.enabled: false` on the backends. Otherwise players get it twice, once from
-the backend (under the backend's pack id) and once from the proxy; PackMerger warns about
-this on startup.
+`distribution.enabled: false` on the backends. Otherwise players are offered it twice,
+once from the backend and once from the proxy; PackMerger warns about this on startup.
+With `proxy-notify: true` the backend sends its pack under the proxy's pack id, so the
+second offer replaces the first in place and players never end up with two copies.
 
 **BungeeCord specifics.** BungeeCord has no API to send resource packs, so the Bungee
 plugin can't send the pack itself. It asks PackMerger on the backend the player is on to

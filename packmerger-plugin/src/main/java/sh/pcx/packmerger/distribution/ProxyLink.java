@@ -76,9 +76,10 @@ public final class ProxyLink implements PluginMessageListener, Listener {
         if (!config.isProxyNotify()) return;
         if (config.isDistributionEnabled()) {
             logger.warning("[proxy] distribution.proxy-notify is on while distribution.enabled is true: if the "
-                    + "PackMerger proxy plugin offers this pack, players get it twice (once from this server and "
-                    + "once from the proxy). When the proxy distributes the pack, set distribution.enabled: false "
-                    + "on the backends.");
+                    + "PackMerger proxy plugin offers this pack, players are offered it twice (once from this server "
+                    + "and once from the proxy). Both use the network pack id, so the second offer replaces the "
+                    + "first instead of stacking a second copy, but players may still see two prompts. When the "
+                    + "proxy distributes the pack, set distribution.enabled: false on the backends.");
         }
         if (config.getProxySecret() == null) {
             logger.warning("[proxy] distribution.proxy-notify is on but distribution.proxy-secret is empty: pack "

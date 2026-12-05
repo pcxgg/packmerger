@@ -242,7 +242,8 @@ public class PackDistributor {
         if (reportedId == null) return true;
         PublishedPack pack = plugin.getPublishedPack();
         if (pack != null && pack.packId().equals(reportedId)) return true;
-        return PackIdentity.forServer(plugin.getConfigManager().getServerName()).equals(reportedId);
+        ConfigManager config = plugin.getConfigManager();
+        return PackIdentity.of(config.getServerName(), config.isProxyNotify()).equals(reportedId);
     }
 
     /**

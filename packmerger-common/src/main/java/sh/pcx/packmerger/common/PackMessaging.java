@@ -44,6 +44,14 @@ public final class PackMessaging {
     /** Namespaced plugin-messaging channel (lowercase, as Bukkit/Velocity/Bungee require). */
     public static final String CHANNEL = "packmerger:pack";
 
+    /**
+     * The resource-pack UUID of a PackMerger network: the proxy offers its pack under it,
+     * and a backend with {@code proxy-notify} on sends its own pack under it too, so the
+     * same pack offered by both lands in one slot on the client instead of two.
+     */
+    public static final UUID NETWORK_PACK_ID =
+            UUID.nameUUIDFromBytes("packmerger:proxy".getBytes(StandardCharsets.UTF_8));
+
     /** Current wire version. */
     public static final int VERSION = 2;
 
