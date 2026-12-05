@@ -151,4 +151,16 @@ class PackFormatRegistryTest {
         assertNull(PackFormatRegistry.noticeOnce("98.7"));
         assertNull(PackFormatRegistry.noticeOnce("26.3"));
     }
+
+    @Test
+    void everySupportedServerVersionIsCoveredExactly() {
+        // The jar loads on Paper 1.21.4 through 26.3 (api-version 1.21.4): the drift check
+        // and the generated pack.mcmeta must know every one of those releases.
+        String[] supported = {"1.21.4", "1.21.5", "1.21.6", "1.21.7", "1.21.8", "1.21.9", "1.21.10",
+                "1.21.11", "26.1", "26.1.1", "26.1.2", "26.2", "26.3"};
+        for (String version : supported) {
+            assertEquals(PackFormatRegistry.Match.EXACT, PackFormatRegistry.lookup(version).match(), version);
+            assertNull(PackFormatRegistry.coverageNotice(version), version);
+        }
+    }
 }
