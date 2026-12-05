@@ -11,12 +11,18 @@ test('plugin enables cleanly and ships the first merge', async ({ server }) => {
   await expect(server).toHaveReceivedMessage(/Merged pack SHA1: [0-9a-f]{40}/, all);
   await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${PACK_URL}`, all);
 
-  const quiet = { since: 0 };
-  await expect(server).not.toHaveReceivedMessage(/\[PackMerger\].*\[ERROR\]/, quiet);
-  await expect(server).not.toHaveReceivedMessage(/Exception/, quiet);
+  // The server and its log are shared by every spec file, and files that run earlier
+  // (e.g. reliability.spec.ts, which makes a remote pack fail on purpose) legitimately log
+  // errors. So the "clean" checks cover only startup: server start through the first upload.
+  const log: string[] = server.session.consoleLog.slice(0);
+  const firstUpload = log.findIndex((line) => line.includes('Pack uploaded successfully'));
+  expect(firstUpload).toBeGreaterThanOrEqual(0);
+  const startup = log.slice(0, firstUpload + 1);
+  expect(startup.filter((line) => /\[PackMerger\].*\[ERROR\]/.test(line))).toEqual([]);
+  expect(startup.filter((line) => /Exception/.test(line))).toEqual([]);
   // Profiles are defined but active-profile is "" (documented as "no profile in use"),
   // which must not be reported as a misconfiguration.
-  await expect(server).not.toHaveReceivedMessage('is not defined under profiles', quiet);
+  expect(startup.filter((line) => line.includes('is not defined under profiles'))).toEqual([]);
 });
 
 test('/pm status reports provider, pack URL, hash and pack count', async ({ player }) => {
