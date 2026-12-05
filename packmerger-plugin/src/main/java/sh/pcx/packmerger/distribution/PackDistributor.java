@@ -220,11 +220,13 @@ public class PackDistributor {
                 String message = config.getNotifyMessage();
                 if (message != null && !message.isEmpty()) {
                     Component component = miniMessage.deserialize(message);
+                    // Runs on an upload thread: check the permission and message each
+                    // player on their own region (Folia).
                     for (Player player : Bukkit.getOnlinePlayers()) {
-                        if (!alreadySent.contains(player.getUniqueId())
-                                && player.hasPermission("packmerger.notify")) {
-                            player.sendMessage(component);
-                        }
+                        if (alreadySent.contains(player.getUniqueId())) continue;
+                        player.getScheduler().run(plugin.getLoader(), scheduled -> {
+                            if (player.hasPermission("packmerger.notify")) player.sendMessage(component);
+                        }, null);
                     }
                     logger.info("Notified online players about new resource pack");
                 }

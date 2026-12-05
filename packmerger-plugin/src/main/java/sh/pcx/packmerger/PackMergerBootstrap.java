@@ -1522,12 +1522,17 @@ public class PackMergerBootstrap implements PackMergerApi {
         return outcome.degraded() ? "Pack hosting problem: published through " + outcome.describe() : null;
     }
 
-    /** Sends a plain message to online players with {@code packmerger.admin} (thread-safe). */
+    /**
+     * Sends a plain message to online players with {@code packmerger.admin}. Callable from
+     * any thread: each player is checked and messaged on their own region (Folia).
+     */
     public void alertAdmins(String message) {
         net.kyori.adventure.text.Component text = net.kyori.adventure.text.Component.text(message,
                 net.kyori.adventure.text.format.NamedTextColor.RED);
         for (org.bukkit.entity.Player p : Bukkit.getOnlinePlayers()) {
-            if (p.hasPermission("packmerger.admin")) p.sendMessage(text);
+            p.getScheduler().run(loader, t -> {
+                if (p.hasPermission("packmerger.admin")) p.sendMessage(text);
+            }, null);
         }
     }
 
