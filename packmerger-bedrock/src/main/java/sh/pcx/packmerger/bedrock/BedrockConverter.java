@@ -65,6 +65,7 @@ public final class BedrockConverter {
         Map<String, byte[]> bedrockTextures = new LinkedHashMap<>(); // bedrock path -> bytes
         JsonObject textureData = new JsonObject();                   // item_texture.json texture_data
         Map<String, JsonArray> mappingsByItem = new LinkedHashMap<>(); // base item -> geyser entries
+        JavaModels models = new JavaModels(entries, warnings);
         KeyAllocator textureKeys = new KeyAllocator();
         KeyAllocator itemNames = new KeyAllocator();
         int items = 0;
@@ -87,7 +88,7 @@ public final class BedrockConverter {
             Map<Integer, String> cmdModels = extractCmdModels(modelEl.getAsJsonObject(), warnings, e.getKey());
             for (Map.Entry<Integer, String> cm : cmdModels.entrySet()) {
                 int cmd = cm.getKey();
-                String texRef = resolveLayer0(cm.getValue(), entries, warnings);
+                String texRef = resolveLayer0(cm.getValue(), models, warnings);
                 if (texRef == null) continue;
 
                 String texPath = "assets/" + namespaceOf(texRef) + "/textures/" + pathOf(texRef) + ".png";
@@ -189,36 +190,22 @@ public final class BedrockConverter {
         return asString(modelNode.get("model"));
     }
 
-    /** Resolves a model reference to its {@code layer0} (or first) texture reference. */
-    static String resolveLayer0(String modelRef, Map<String, byte[]> entries, List<String> warnings) {
-        if (modelRef == null) return null;
-        String modelPath = "assets/" + namespaceOf(modelRef) + "/models/" + pathOf(modelRef) + ".json";
-        byte[] bytes = entries.get(modelPath);
-        if (bytes == null) {
-            warnings.add("model not found: " + modelPath);
+    /**
+     * Resolves a model reference, following its parents, to its {@code layer0} texture, or
+     * for a model without one and without elements its first texture (best-effort).
+     */
+    static String resolveLayer0(String modelRef, JavaModels models, List<String> warnings) {
+        JavaModels.Resolved model = models.resolve(modelRef);
+        if (model == null) return null;
+        String layer0 = model.layer0();
+        if (layer0 != null) return layer0;
+        if (model.elements() != null) {
+            warnings.add("model has elements but no layer0 (3D not converted): " + model.ref());
             return null;
         }
-        JsonObject model;
-        try {
-            model = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
-        } catch (RuntimeException ex) {
-            warnings.add("unparseable model: " + modelPath);
-            return null;
-        }
-        JsonElement texEl = model.get("textures");
-        if (texEl == null || !texEl.isJsonObject()) {
-            warnings.add("model has no textures (3D/parented not supported in subset): " + modelPath);
-            return null;
-        }
-        JsonObject textures = texEl.getAsJsonObject();
-        JsonElement layer0 = textures.get("layer0");
-        if (layer0 != null) return asString(layer0);
-        // Fall back to the first texture value if no layer0 (best-effort).
-        for (Map.Entry<String, JsonElement> t : textures.entrySet()) {
-            String v = asString(t.getValue());
-            if (v != null) return v;
-        }
-        warnings.add("model has empty textures: " + modelPath);
+        for (String t : model.textures().values()) return t;
+        warnings.add("model has no textures" + (model.vanillaParent() != null
+                ? " (parent " + model.vanillaParent() + " is vanilla)" : "") + ": " + model.ref());
         return null;
     }
 
@@ -354,12 +341,12 @@ public final class BedrockConverter {
         return i >= 0 ? s.substring(i + 1) : s;
     }
 
-    private static String namespaceOf(String ref) {
+    static String namespaceOf(String ref) {
         int i = ref.indexOf(':');
         return i >= 0 ? ref.substring(0, i) : "minecraft";
     }
 
-    private static String pathOf(String ref) {
+    static String pathOf(String ref) {
         int i = ref.indexOf(':');
         return i >= 0 ? ref.substring(i + 1) : ref;
     }

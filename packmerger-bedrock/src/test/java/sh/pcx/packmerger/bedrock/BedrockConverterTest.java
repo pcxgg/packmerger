@@ -152,6 +152,50 @@ class BedrockConverterTest {
         assertEquals("a_b_c_3", keys.allocate("a.b.c"));
     }
 
+    @Test
+    void parentedModel_inheritsLayer0AndResolvesVariables(@TempDir Path tmp) throws IOException {
+        Map<String, String> pack = new LinkedHashMap<>();
+        pack.put("assets/minecraft/items/stick.json", """
+                {"model":{"type":"minecraft:range_dispatch","property":"minecraft:custom_model_data",
+                "entries":[{"threshold":3,"model":{"type":"minecraft:model","model":"test:item/child"}}]}}""");
+        // child -> base (in the pack) -> minecraft:item/handheld (vanilla); layer0 is a #variable.
+        pack.put("assets/test/models/item/child.json",
+                "{\"parent\":\"test:item/base\",\"textures\":{\"skin\":\"test:item/blade\"}}");
+        pack.put("assets/test/models/item/base.json",
+                "{\"parent\":\"item/handheld\",\"textures\":{\"layer0\":\"#skin\",\"skin\":\"test:item/old\"}}");
+        Path zip = tmp.resolve("merged.zip");
+        writeZip(zip, pack, Map.of("assets/test/textures/item/blade.png", new byte[]{5}));
+
+        BedrockConversionResult result =
+                new BedrockConverter(new BedrockConverterOptions("TestPack", false)).convert(zip, tmp.resolve("out"));
+
+        assertEquals(1, result.itemsConverted(), result.warnings().toString());
+        assertArrayEquals(new byte[]{5}, readZip(result.mcpackFile()).get("textures/items/test_item_blade.png"));
+    }
+
+    @Test
+    void javaModels_flagsHandheldAndStopsAtVanillaParents() {
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        entries.put("assets/t/models/a.json", "{\"parent\":\"minecraft:item/handheld_rod\"}"
+                .getBytes(StandardCharsets.UTF_8));
+        entries.put("assets/t/models/b.json", "{\"parent\":\"block/cube_all\",\"textures\":{\"all\":\"t:x\"}}"
+                .getBytes(StandardCharsets.UTF_8));
+        entries.put("assets/t/models/loop.json", "{\"parent\":\"t:loop\"}".getBytes(StandardCharsets.UTF_8));
+        java.util.List<String> warnings = new java.util.ArrayList<>();
+        JavaModels models = new JavaModels(entries, warnings);
+
+        JavaModels.Resolved a = models.resolve("t:a");
+        assertTrue(a.flat());
+        assertTrue(a.handheld());
+        JavaModels.Resolved b = models.resolve("t:b");
+        assertFalse(b.flat());
+        assertEquals("minecraft:block/cube_all", b.vanillaParent());
+        assertEquals("t:x", b.textures().get("all"));
+        assertNotNull(models.resolve("t:loop"));
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("circular")), warnings.toString());
+        assertNull(models.resolve("t:missing"));
+    }
+
     // --- helpers ---
 
     private static void writeZip(Path zip, Map<String, String> text, Map<String, byte[]> bin) throws IOException {
