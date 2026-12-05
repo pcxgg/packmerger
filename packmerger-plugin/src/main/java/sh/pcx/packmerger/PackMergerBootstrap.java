@@ -773,7 +773,8 @@ public class PackMergerBootstrap implements PackMergerApi {
             }
             String hashHex = bytesToHex(hash);
             List<String> chain = UploadChain.order(uploadProviderName, configManager.getUploadFallback());
-            UploadChain.Outcome outcome = UploadChain.run(chain, name -> stepFor(providerFor(name)), file, hashHex);
+            UploadChain.Outcome outcome = UploadChain.run(chain, name -> stepFor(providerFor(name)), file, hashHex,
+                    UploadChain.Retry.standard(msg -> logger.warning(msg)));
             lastUploadOutcome = outcome;
             String url = outcome.url();
             SelfHostProvider selfHost = getSelfHostProvider();

@@ -316,6 +316,12 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
         return r.url();
     }
 
+    /** Self-host's upload is a local snapshot: trying it again would not help. */
+    @Override
+    public boolean retryable() {
+        return false;
+    }
+
     /** Starts serving the pack staged by the last {@link #upload} at the public path. */
     @Override
     public void commit() {

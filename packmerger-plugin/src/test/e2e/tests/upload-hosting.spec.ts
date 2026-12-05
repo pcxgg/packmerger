@@ -113,13 +113,16 @@ test('upload.fallback publishes through the next provider when the primary fails
   writeFileSync(CONFIG, changed);
   const mark = serverLogMark(server);
   await consoleCommand(server, 'pm reload');
+  // The upload is retried (2 s, then 4 s later) before the chain falls back.
+  await expect(server).toHaveReceivedMessage('polymath upload failed (attempt 1 of 3)', { since: mark, timeout: 20_000 });
   await expect(server).toHaveReceivedMessage(/Pack hosting problem: published through self-host \(fallback[;)].*polymath upload failed/,
-    { since: mark, timeout: 20_000 });
+    { since: mark, timeout: 30_000 });
   await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${PACK_URL}`, { since: mark, timeout: 20_000 });
 
   const reply = await consoleCommand(server, 'pm status');
   expect(reply).toContain('Upload Provider: polymath');
-  expect(reply).toMatch(/Hosting route: self-host \(fallback[;)].*polymath upload failed: Failed to connect to Polymath server/);
+  expect(reply).toMatch(
+    /Hosting route: self-host \(fallback[;)].*polymath upload failed after 3 attempts: Failed to connect to Polymath server/);
   expect(reply).toContain(`Self-host: port ${SELF_HOST_PORT}, listening`);
   const pack = await downloadPack();
   expect(pack.status).toBe(200);

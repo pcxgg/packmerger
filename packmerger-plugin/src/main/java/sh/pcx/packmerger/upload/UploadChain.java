@@ -1,11 +1,13 @@
 package sh.pcx.packmerger.upload;
 
 import java.io.File;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
@@ -40,6 +42,40 @@ public final class UploadChain {
          * (self-host starts serving the uploaded pack at its public path only now).
          */
         default void commit() throws Exception {}
+
+        /**
+         * @return {@code true} if a failed {@link #upload} may succeed when tried again
+         *         (network uploads); {@code false} for local ones such as self-host
+         */
+        default boolean retryable() { return true; }
+    }
+
+    /** Pauses between attempts; replaced in tests. */
+    public interface Sleeper {
+        void sleep(Duration d) throws InterruptedException;
+    }
+
+    /**
+     * How often a failed upload is tried before the chain moves on.
+     *
+     * @param attempts     tries per provider (1 = no retry)
+     * @param initialDelay pause before the second try; doubled before each later one
+     * @param sleeper      performs the pause
+     * @param log          told about each retry
+     */
+    public record Retry(int attempts, Duration initialDelay, Sleeper sleeper, Consumer<String> log) {
+
+        /** One attempt, no retry. */
+        public static final Retry NONE = new Retry(1, Duration.ZERO, d -> { }, m -> { });
+
+        public Retry {
+            attempts = Math.max(1, attempts);
+        }
+
+        /** Three attempts, 2 s then 4 s apart. */
+        public static Retry standard(Consumer<String> log) {
+            return new Retry(3, Duration.ofSeconds(2), d -> Thread.sleep(d.toMillis()), log);
+        }
     }
 
     /**
@@ -83,6 +119,15 @@ public final class UploadChain {
      */
     public static Outcome run(List<String> names, Function<String, Step> lookup, File file, String sha1Hex)
             throws Exception {
+        return run(names, lookup, file, sha1Hex, Retry.NONE);
+    }
+
+    /**
+     * Runs the chain, trying each {@link Step#retryable() retryable} provider's upload up
+     * to {@code retry.attempts()} times with exponential backoff before moving on.
+     */
+    public static Outcome run(List<String> names, Function<String, Step> lookup, File file, String sha1Hex,
+                              Retry retry) throws Exception {
         List<String> notes = new ArrayList<>();
         Exception firstError = null;
         Outcome degraded = null;
@@ -94,12 +139,35 @@ public final class UploadChain {
                 notes.add(name + " is not configured");
                 continue;
             }
-            String url;
-            try {
-                url = step.upload(file, sha1Hex);
-            } catch (Exception e) {
-                if (firstError == null) firstError = e;
-                notes.add(name + " upload failed: " + e.getMessage());
+            String url = null;
+            Exception failure = null;
+            int attempts = step.retryable() ? retry.attempts() : 1;
+            Duration delay = retry.initialDelay();
+            int tried = 0;
+            while (tried < attempts) {
+                tried++;
+                try {
+                    url = step.upload(file, sha1Hex);
+                    failure = null;
+                    break;
+                } catch (Exception e) {
+                    failure = e;
+                    if (tried >= attempts) break;
+                    retry.log().accept(name + " upload failed (attempt " + tried + " of " + attempts + "): "
+                            + e.getMessage() + "; retrying in " + delay.toSeconds() + " s");
+                    try {
+                        retry.sleeper().sleep(delay);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
+                    delay = delay.multipliedBy(2);
+                }
+            }
+            if (failure != null) {
+                if (firstError == null) firstError = failure;
+                notes.add(name + " upload failed" + (tried > 1 ? " after " + tried + " attempts" : "") + ": "
+                        + failure.getMessage());
                 continue;
             }
             String problem = step.check(url);

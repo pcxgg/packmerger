@@ -139,4 +139,60 @@ class UploadChainTest {
         assertEquals("http://h/rp.zip?v=1&pm-verify=t", SelfHostProvider.withToken("http://h/rp.zip?v=1", "t"));
         assertEquals("http://h/pack?pm-verify=t#x", SelfHostProvider.withToken("http://h/pack#x", "t"));
     }
+
+    private static UploadChain.Retry recordingRetry(int attempts, List<java.time.Duration> sleeps, List<String> log) {
+        return new UploadChain.Retry(attempts, java.time.Duration.ofSeconds(2), sleeps::add, log::add);
+    }
+
+    @Test
+    void failedUploadIsRetriedWithBackoffBeforeFallingBack() throws Exception {
+        int[] calls = {0};
+        UploadChain.Step flaky = (f, h) -> {
+            if (++calls[0] < 3) throw new IOException("503");
+            return "https://poly/pack";
+        };
+        List<java.time.Duration> sleeps = new ArrayList<>();
+        List<String> log = new ArrayList<>();
+        UploadChain.Outcome o = UploadChain.run(List.of("polymath", "self-host"),
+                Map.of("polymath", flaky, "self-host", ok("http://h/pack"))::get, FILE, "abc",
+                recordingRetry(3, sleeps, log));
+        assertEquals("https://poly/pack", o.url());
+        assertFalse(o.fallback());
+        assertEquals(3, calls[0]);
+        assertEquals(List.of(java.time.Duration.ofSeconds(2), java.time.Duration.ofSeconds(4)), sleeps);
+        assertEquals(2, log.size());
+        assertTrue(log.get(0).startsWith("polymath upload failed (attempt 1 of 3): 503"), log.get(0));
+    }
+
+    @Test
+    void retriesAreBoundedThenTheChainMovesOn() throws Exception {
+        int[] calls = {0};
+        UploadChain.Step down = (f, h) -> { calls[0]++; throw new IOException("down"); };
+        List<java.time.Duration> sleeps = new ArrayList<>();
+        UploadChain.Outcome o = UploadChain.run(List.of("s3", "self-host"),
+                Map.of("s3", down, "self-host", ok("http://h/pack"))::get, FILE, "abc",
+                recordingRetry(3, sleeps, new ArrayList<>()));
+        assertEquals(3, calls[0]);
+        assertEquals(2, sleeps.size());
+        assertEquals("http://h/pack", o.url());
+        assertEquals(List.of("s3 upload failed after 3 attempts: down"), o.notes());
+    }
+
+    @Test
+    void nonRetryableStepsAreTriedOnce() {
+        int[] calls = {0};
+        UploadChain.Step local = new UploadChain.Step() {
+            @Override public String upload(File file, String sha1Hex) throws Exception {
+                calls[0]++;
+                throw new IOException("not running");
+            }
+            @Override public boolean retryable() { return false; }
+        };
+        List<java.time.Duration> sleeps = new ArrayList<>();
+        IOException e = assertThrows(IOException.class, () -> UploadChain.run(List.of("self-host"),
+                Map.of("self-host", local)::get, FILE, "abc", recordingRetry(3, sleeps, new ArrayList<>())));
+        assertEquals("not running", e.getMessage());
+        assertEquals(1, calls[0]);
+        assertTrue(sleeps.isEmpty());
+    }
 }
