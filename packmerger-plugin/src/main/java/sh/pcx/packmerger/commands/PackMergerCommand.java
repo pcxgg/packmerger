@@ -523,11 +523,15 @@ public class PackMergerCommand {
     /** {@code /pm status}: Bedrock conversion and Floodgate state. */
     private void sendBedrockStatus(CommandSender sender, MessageManager msg) {
         boolean floodgate = Bukkit.getPluginManager().getPlugin("floodgate") != null;
+        boolean geyserApi = java.util.Arrays.stream(Bukkit.getPluginManager().getPlugins())
+                .anyMatch(p -> p.getName().startsWith("Geyser-"));
+        String detect = floodgate && geyserApi ? "Floodgate and Geyser APIs"
+                : floodgate ? "Floodgate API" : geyserApi ? "Geyser API" : "nothing (neither installed)";
         String java = plugin.getConfigManager().isSkipBedrockPlayers() ? "not sent to Bedrock players"
                 : "sent to Bedrock players too";
         if (!plugin.getConfigManager().isBedrockEnabled()) {
             plugin.send(sender, msg.getMessage("status.bedrock-off",
-                    "floodgate", floodgate ? "installed" : "not installed", "java", java));
+                    "floodgate", floodgate ? "installed" : "not installed", "java", java, "detect", detect));
             return;
         }
         var b = plugin.getLastBedrock();
@@ -538,7 +542,7 @@ public class PackMergerCommand {
         plugin.send(sender, msg.getMessage("status.bedrock-on",
                 "last", last,
                 "geyser", geyser == null ? "not found" : geyser.getPath() + (geyser.isDirectory() ? "" : " (missing)"),
-                "floodgate", floodgate ? "installed" : "not installed", "java", java));
+                "floodgate", floodgate ? "installed" : "not installed", "java", java, "detect", detect));
     }
 
     // ---- /pm verbose ----------------------------------------------------
