@@ -67,6 +67,7 @@ public class PackMergerCommand {
      *   ├── validate  — validate current merged pack
  *   ├── lint [page] — lint the merged pack (page: show a page of the last run)
  *   ├── diff [page] — the merged pack against the previous published pack
+ *   ├── preview [&lt;player&gt;|confirm|cancel] — a candidate pack for one player, then publish or drop it
      *   ├── status    — show plugin status
      *   ├── verbose [on|off] — show or toggle debug logging (persisted as log-level)
      *   ├── fixup [itemsadder|oraxen|nexo|dismiss] — hand pack hosting to PackMerger
@@ -93,6 +94,18 @@ public class PackMergerCommand {
                 .then(CommandNode.literal("reload").executes(this::handleReload))
                 .then(CommandNode.literal("merge").executes(this::handleMerge))
                 .then(CommandNode.literal("validate").executes(this::handleValidate))
+                .then(CommandNode.literal("preview")
+                        .executes(this::handlePreviewShow)
+                        .then(CommandNode.literal("confirm").executes(ctx -> {
+                            plugin.confirmPreview(ctx.sender());
+                            return 1;
+                        }))
+                        .then(CommandNode.literal("cancel").executes(ctx -> {
+                            plugin.cancelPreview(ctx.sender());
+                            return 1;
+                        }))
+                        .then(CommandNode.argument("player", CommandNode.ArgType.PLAYER)
+                                .executes(this::handlePreviewStart)))
                 .then(CommandNode.literal("diff")
                         .executes(ctx -> handleDiff(ctx, 0))
                         .then(CommandNode.integer("page", 1).executes(ctx -> handleDiff(ctx, ctx.integer("page")))))
@@ -264,6 +277,39 @@ public class PackMergerCommand {
                 plugin.send(sender, msg.getMessage("lint.failed", "error", String.valueOf(e.getMessage())));
             }
         });
+        return 1;
+    }
+
+    /** {@code /pm preview <player>}: build a candidate and send it to exactly one player. */
+    private int handlePreviewStart(CommandInvocation ctx) {
+        CommandSender sender = ctx.sender();
+        MessageManager msg = plugin.getMessageManager();
+        List<Player> players;
+        try {
+            players = ctx.players("player");
+        } catch (Exception e) {
+            plugin.send(sender, msg.getMessage("apply.player-error", "error", String.valueOf(e.getMessage())));
+            return 0;
+        }
+        if (players.size() != 1) {
+            plugin.send(sender, msg.getMessage(players.isEmpty() ? "apply.no-match" : "preview.one-player"));
+            return 0;
+        }
+        plugin.startPreview(sender, players.get(0));
+        return 1;
+    }
+
+    /** {@code /pm preview}: what is pending. */
+    private int handlePreviewShow(CommandInvocation ctx) {
+        MessageManager msg = plugin.getMessageManager();
+        var session = plugin.getPreviewState().current();
+        if (session == null) {
+            plugin.send(ctx.sender(), msg.getMessage("preview.none"));
+            return 1;
+        }
+        plugin.send(ctx.sender(), msg.getMessage("preview.pending", "player", session.targetName(),
+                "sha1", session.sha1Hex().substring(0, 8), "time", clock(session.at()),
+                "errors", String.valueOf(session.errors()), "warnings", String.valueOf(session.warnings())));
         return 1;
     }
 

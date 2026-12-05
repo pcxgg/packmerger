@@ -205,6 +205,7 @@ public class PackDistributor {
     /** Called when a player quits. */
     public void onQuit(Player player) {
         tracker.onQuit(player.getUniqueId());
+        previewing.remove(player.getUniqueId());
         configurationPhase.forget(player.getUniqueId());
         proxyHandshake.forget(player.getUniqueId());
     }
@@ -334,6 +335,8 @@ public class PackDistributor {
     public void sendPack(Player player, boolean forced) {
         ConfigManager config = plugin.getConfigManager();
         if (!config.isDistributionEnabled()) return;
+        // Any send of the published pack replaces a preview the player was shown.
+        previewing.remove(player.getUniqueId());
 
         if (config.isSkipBedrockPlayers() && bedrockPlayers.isBedrock(player)) {
             logger.debug("Skipping Java resource pack for Bedrock player " + player.getName());
@@ -392,6 +395,65 @@ public class PackDistributor {
                 logger.warning("Failed to send the proxy's resource pack to " + player.getName() + ": " + e.getMessage());
             }
         });
+    }
+
+    /** Players shown a {@code /pm preview} candidate, with who to tell about its status. */
+    private final java.util.Map<UUID, java.util.function.Consumer<String>> previewing =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** @return the pack id PackMerger's own pack uses (the published one's, or this server's) */
+    private UUID ownPackId() {
+        PublishedPack pack = plugin.getPublishedPack();
+        if (pack != null) return pack.packId();
+        ConfigManager config = plugin.getConfigManager();
+        return PackIdentity.of(config.getServerName(), config.isProxyNotify());
+    }
+
+    /**
+     * Sends a {@code /pm preview} candidate to one player under PackMerger's own pack id, so
+     * it replaces the published pack on that client only. Not required (no kick), no
+     * self-heal resend; status reports go to {@code onStatus} instead of the tracker. Sent
+     * whatever {@code distribution.enabled} says: an admin asked for it.
+     */
+    public void sendPreview(Player player, String url, String sha1Hex, java.util.function.Consumer<String> onStatus) {
+        UUID packId = ownPackId();
+        previewing.put(player.getUniqueId(), onStatus);
+        plugin.scheduler().runForPlayer(player, () -> {
+            try {
+                Platform platform = plugin.getPlatform();
+                if (!plugin.getConfigManager().isUseAddResourcePack()) platform.removeResourcePack(player, packId);
+                platform.sendResourcePack(player, new PackOffer(packId, url, sha1Hex, false,
+                        Component.text("PackMerger preview " + sha1Hex.substring(0, 8))));
+                logger.debug("Sent the preview pack to " + player.getName() + " (URL: " + url + ")");
+            } catch (Exception e) {
+                previewing.remove(player.getUniqueId());
+                logger.warning("Failed to send the preview pack to " + player.getName() + ": " + e.getMessage());
+            }
+        });
+    }
+
+    /** @return {@code true} if the player is being shown a preview candidate */
+    public boolean isPreviewing(UUID player) {
+        return previewing.containsKey(player);
+    }
+
+    /** Forgets a preview without sending anything (it was confirmed: the player has that pack). */
+    public void forgetPreview(UUID player) {
+        previewing.remove(player);
+    }
+
+    /**
+     * Ends a preview: the player gets the published pack again, or, with none published,
+     * the preview pack is removed.
+     */
+    public void endPreview(Player player) {
+        if (previewing.remove(player.getUniqueId()) == null) return;
+        if (plugin.getPublishedPack() != null && plugin.getConfigManager().isDistributionEnabled()) {
+            sendPack(player, true);
+            return;
+        }
+        UUID packId = ownPackId();
+        plugin.scheduler().runForPlayer(player, () -> plugin.getPlatform().removeResourcePack(player, packId));
     }
 
     /** Sends the published pack to every online player. */
@@ -493,6 +555,14 @@ public class PackDistributor {
         if (!isOwnPack(event.getID())) {
             logger.debug(name + " resource pack status " + event.getStatus() + " for another pack ("
                     + event.getID() + "); ignored");
+            return;
+        }
+
+        java.util.function.Consumer<String> preview = previewing.get(player.getUniqueId());
+        if (preview != null) {
+            // A /pm preview candidate: no self-heal resend or kick, just tell the admin.
+            logger.debug(name + " resource pack status " + event.getStatus() + " for the preview");
+            preview.accept(event.getStatus().name());
             return;
         }
 

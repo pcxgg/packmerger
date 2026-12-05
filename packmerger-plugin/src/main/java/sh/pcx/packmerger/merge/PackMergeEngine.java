@@ -291,6 +291,34 @@ public class PackMergeEngine {
     }
 
     /**
+     * A merge written for {@code /pm preview}: the file plus what {@link #merge(File)} would
+     * have recorded, which the engine's own "last merge" state does not take on.
+     */
+    public record Candidate(File file, MergeProvenance provenance, List<String> rejectedPacks,
+                            OutputOptimizer.Result optimization) {}
+
+    /**
+     * Merges into {@code target} like {@link #merge(File)}, but leaves the engine's record
+     * of the last merge (provenance for {@code /pm inspect}, rejected packs, optimisation)
+     * as it was. The caller must hold the merge lock so no real merge runs meanwhile.
+     *
+     * @return the candidate, or {@code null} if there was nothing to merge
+     */
+    public Candidate mergeCandidate(File target) throws IOException {
+        MergeProvenance provenance = lastProvenance;
+        List<String> rejected = lastRejectedPacks;
+        OutputOptimizer.Result optimization = lastOptimization;
+        try {
+            File file = merge(target);
+            return file == null ? null : new Candidate(file, lastProvenance, lastRejectedPacks, lastOptimization);
+        } finally {
+            lastProvenance = provenance;
+            lastRejectedPacks = rejected;
+            lastOptimization = optimization;
+        }
+    }
+
+    /**
      * @return the provenance of the most recent successful merge, or {@code null}
      *         if no merge has completed yet during this plugin's lifetime
      */

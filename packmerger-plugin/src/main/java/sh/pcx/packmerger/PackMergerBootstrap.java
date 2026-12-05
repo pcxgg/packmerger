@@ -64,6 +64,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -300,6 +301,9 @@ public class PackMergerBootstrap implements PackMergerApi {
         // Restore last merge provenance from disk if present so /pm inspect and
         // the plugin API have data immediately on startup, before any merge runs
         loadLastProvenance();
+
+        // A /pm preview does not survive a restart: drop leftover candidates.
+        deletePreviewCandidates();
 
         // Initialize upload provider (may start an HTTP server if using self-host)
         initUploadProvider();
@@ -797,6 +801,193 @@ public class PackMergerBootstrap implements PackMergerApi {
             if (sender != null) {
                 send(sender, messageManager.getMessage("merge.complete-no-upload"));
             }
+        }
+    }
+
+    // ---- /pm preview ------------------------------------------------------
+
+    /** The pending {@code /pm preview}. */
+    private final sh.pcx.packmerger.distribution.PreviewState previewState =
+            new sh.pcx.packmerger.distribution.PreviewState();
+
+    /** @return the pending preview state ({@code /pm preview}) */
+    public sh.pcx.packmerger.distribution.PreviewState getPreviewState() { return previewState; }
+
+    private void deletePreviewCandidates() {
+        File[] leftovers = getPreviewFolder().listFiles();
+        if (leftovers == null) return;
+        for (File f : leftovers) safeDelete(f);
+    }
+
+    /** @return the folder holding the {@code /pm preview} candidate */
+    public File getPreviewFolder() {
+        return new File(getOutputFolder(), "preview");
+    }
+
+    /**
+     * {@code /pm preview <player>}: merges a candidate (without touching the published
+     * record, the output file or {@code /pm inspect}), validates it, uploads it next to the
+     * pack through the current provider and sends it to {@code target} only. Holds the merge
+     * lock while it builds, so it never runs alongside a merge.
+     */
+    public void startPreview(org.bukkit.command.CommandSender sender, org.bukkit.entity.Player target) {
+        if (!merging.compareAndSet(false, true)) {
+            send(sender, messageManager.getMessage("merge.already-running"));
+            return;
+        }
+        send(sender, messageManager.getMessage("preview.building", "player", target.getName()));
+        UUID targetId = target.getUniqueId();
+        String targetName = target.getName();
+        try {
+            platform.scheduler().runAsync(() -> {
+                try {
+                    buildPreview(sender, targetId, targetName);
+                } catch (Exception e) {
+                    logger.error("Preview failed", e);
+                    send(sender, messageManager.getMessage("preview.failed", "error", String.valueOf(e.getMessage())));
+                } finally {
+                    merging.set(false);
+                    if (mergeState.takeDeferred()) requestMerge("a change requested during a preview build");
+                }
+            });
+        } catch (RuntimeException e) {
+            merging.set(false);
+            throw e;
+        }
+    }
+
+    private void buildPreview(org.bukkit.command.CommandSender sender, UUID targetId, String targetName) throws Exception {
+        stageSources();
+        File dir = getPreviewFolder();
+        Files.createDirectories(dir.toPath());
+        // A new file per preview: the previous candidate may still be confirmed until this one is ready.
+        File target = new File(dir, "candidate-" + System.currentTimeMillis() + ".zip");
+        String liveAtStart = getCurrentPackSha1Hex();
+        sh.pcx.packmerger.merge.PackMergeEngine.Candidate candidate = mergeEngine.mergeCandidate(target);
+        if (candidate == null) {
+            send(sender, messageManager.getMessage("merge.failed-no-packs"));
+            return;
+        }
+        PackValidator.ValidationResult validation = validator.validate(candidate.file());
+        boolean failed = validation.errors() > 0 || (configManager.isFailOnWarnings() && validation.warnings() > 0);
+        String sha1 = bytesToHex(computeSha1(candidate.file()));
+
+        String url;
+        publishLock.lock();
+        try {
+            UploadProvider provider = uploadProvider;
+            if (provider == null) throw new IllegalStateException("no upload provider is configured");
+            // A variant upload never replaces the published pack (UploadProvider#uploadVariant).
+            url = provider.uploadVariant(candidate.file(), sha1, "preview");
+        } finally {
+            publishLock.unlock();
+        }
+
+        sh.pcx.packmerger.distribution.PreviewState.Session session = new sh.pcx.packmerger.distribution.PreviewState.Session(
+                targetId, targetName, candidate.file(), sha1, url, liveAtStart, failed, validation.errors(),
+                validation.warnings(), candidate.provenance(), Instant.now());
+        sh.pcx.packmerger.distribution.PreviewState.Session replaced = previewState.start(session);
+        if (replaced != null) discardPreview(replaced, !replaced.target().equals(targetId));
+
+        org.bukkit.entity.Player player = Bukkit.getPlayer(targetId);
+        if (player == null || !player.isOnline()) {
+            send(sender, messageManager.getMessage("preview.player-left", "player", targetName));
+        } else {
+            distributor.sendPreview(player, url, sha1, status -> send(sender,
+                    messageManager.getMessage("preview.status", "player", targetName, "status", status)));
+        }
+        String live = liveAtStart == null ? "none" : liveAtStart.substring(0, 8);
+        send(sender, messageManager.getMessage("preview.sent", "player", targetName,
+                "sha1", sha1.substring(0, 8), "live", live,
+                "errors", String.valueOf(validation.errors()), "warnings", String.valueOf(validation.warnings())));
+        if (sha1.equals(liveAtStart)) send(sender, messageManager.getMessage("preview.same-as-live"));
+        if (failed) send(sender, messageManager.getMessage("preview.validation-failed"));
+        logger.info("Preview " + sha1 + " sent to " + targetName + " (published pack unchanged: " + live + ")");
+    }
+
+    /**
+     * Ends a replaced or cancelled preview: deletes its candidate and, if asked, gives the
+     * player the published pack back.
+     */
+    private void discardPreview(sh.pcx.packmerger.distribution.PreviewState.Session session, boolean revertPlayer) {
+        if (revertPlayer) {
+            org.bukkit.entity.Player player = Bukkit.getPlayer(session.target());
+            if (player != null && player.isOnline()) {
+                distributor.endPreview(player);
+            } else {
+                distributor.forgetPreview(session.target());
+            }
+        }
+        safeDelete(session.candidate());
+        safeDelete(PackMergeEngine.provenanceSidecar(session.candidate()));
+    }
+
+    /** {@code /pm preview cancel}: drops the candidate and gives the player the published pack back. */
+    public void cancelPreview(org.bukkit.command.CommandSender sender) {
+        sh.pcx.packmerger.distribution.PreviewState.Session session = previewState.take();
+        if (session == null) {
+            send(sender, messageManager.getMessage("preview.none"));
+            return;
+        }
+        discardPreview(session, true);
+        send(sender, messageManager.getMessage("preview.cancelled", "player", session.targetName()));
+        logger.info("Preview " + session.sha1Hex() + " cancelled by " + sender.getName());
+    }
+
+    /**
+     * {@code /pm preview confirm}: makes the candidate the merged output (the old one is kept
+     * as {@code .previous}) and ships it like a merge. Refused when a pack was published after
+     * the preview was built, or when the candidate failed validation and rollback is on.
+     */
+    public void confirmPreview(org.bukkit.command.CommandSender sender) {
+        sh.pcx.packmerger.distribution.PreviewState.Session session = previewState.current();
+        if (session == null) {
+            send(sender, messageManager.getMessage("preview.none"));
+            return;
+        }
+        if (!merging.compareAndSet(false, true)) {
+            send(sender, messageManager.getMessage("merge.already-running"));
+            return;
+        }
+        try {
+            platform.scheduler().runAsync(() -> {
+                try {
+                    File finalOutputFile = getOutputFile();
+                    String blocker = sh.pcx.packmerger.distribution.PreviewState.confirmBlocker(session,
+                            getCurrentPackSha1Hex(), configManager.isRollbackOnErrors(), finalOutputFile.exists());
+                    if (blocker != null) {
+                        send(sender, messageManager.getMessage("preview.confirm-refused", "reason", blocker));
+                        return;
+                    }
+                    if (!previewState.takeIfCurrent(session)) {
+                        send(sender, messageManager.getMessage("preview.none"));
+                        return;
+                    }
+                    PackValidator.ValidationResult validation = validator.validate(session.candidate());
+                    if (session.validationFailed()) {
+                        logger.error("Publishing preview " + session.sha1Hex() + " with " + validation.errors()
+                                + " validation error(s) (" + (configManager.isRollbackOnErrors()
+                                ? "no previous pack to roll back to" : "rollback disabled") + ")");
+                        Bukkit.getPluginManager().callEvent(new PackValidationFailedEvent(validation, false));
+                    }
+                    File outputFile = commitMerge(session.candidate(), finalOutputFile);
+                    if (session.provenance() != null) mergeEngine.setLastProvenance(session.provenance());
+                    lastMergeTime = LocalDateTime.now();
+                    distributor.forgetPreview(session.target());
+                    logger.info("Preview " + session.sha1Hex() + " confirmed by " + sender.getName() + "; publishing it");
+                    send(sender, messageManager.getMessage("preview.confirmed", "sha1", session.sha1Hex().substring(0, 8)));
+                    shipCommitted(outputFile, session.provenance(), validation, sender);
+                } catch (Exception e) {
+                    logger.error("Publishing the preview failed", e);
+                    send(sender, messageManager.getMessage("merge.failed", "error", String.valueOf(e.getMessage())));
+                } finally {
+                    merging.set(false);
+                    if (mergeState.takeDeferred()) requestMerge("a change requested while a preview was published");
+                }
+            });
+        } catch (RuntimeException e) {
+            merging.set(false);
+            throw e;
         }
     }
 

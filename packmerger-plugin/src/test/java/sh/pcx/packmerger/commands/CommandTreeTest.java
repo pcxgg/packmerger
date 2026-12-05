@@ -31,7 +31,8 @@ class CommandTreeTest {
                 "apply @a", "inspect", "inspect collisions", "inspect export", "inspect base-pack", "fetch",
                 "fetch remote1", "profile", "profile list", "profile switch survival", "priority list",
                 "priority up base", "priority down base", "priority top base", "priority bottom base",
-                "priority set base 3", "lint", "lint 2", "diff", "diff 3")) {
+                "priority set base 3", "lint", "lint 2", "diff", "diff 3", "preview", "preview Steve", "preview confirm",
+                "preview cancel")) {
             assertInstanceOf(CommandParser.Match.class, parse(line), line);
         }
     }
