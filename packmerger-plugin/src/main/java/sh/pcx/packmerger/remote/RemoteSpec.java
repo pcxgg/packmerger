@@ -17,13 +17,47 @@ package sh.pcx.packmerger.remote;
  *                  resources
  * @param allowHttp if {@code false} (default) rejects non-HTTPS URLs; operators
  *                  opt in for internal artifact stores
+ * @param sha256    optional pin: the lowercase hex SHA-256 the downloaded zip must
+ *                  have ({@code null} = not pinned). A download with another hash is
+ *                  discarded, and a cached copy with another hash is never merged.
  */
 public record RemoteSpec(
         String alias,
         String url,
         String refresh,
         AuthSpec auth,
-        boolean allowHttp) {
+        boolean allowHttp,
+        String sha256) {
+
+    private static final java.util.regex.Pattern SHA256 = java.util.regex.Pattern.compile("[0-9a-f]{64}");
+
+    public RemoteSpec {
+        sha256 = normalizeSha256(sha256);
+    }
+
+    /** An unpinned spec. */
+    public RemoteSpec(String alias, String url, String refresh, AuthSpec auth, boolean allowHttp) {
+        this(alias, url, refresh, auth, allowHttp, null);
+    }
+
+    /**
+     * Normalises a configured SHA-256 pin: trims, lower-cases and drops an optional
+     * {@code sha256:} prefix. Blank means no pin.
+     *
+     * @throws IllegalArgumentException if it is not 64 hex digits
+     */
+    public static String normalizeSha256(String raw) {
+        if (raw == null || raw.isBlank()) return null;
+        String s = raw.trim().toLowerCase(java.util.Locale.ROOT);
+        if (s.startsWith("sha256:")) s = s.substring("sha256:".length()).trim();
+        if (!SHA256.matcher(s).matches()) {
+            throw new IllegalArgumentException("sha256 must be 64 hex digits, got '" + raw.trim() + "'");
+        }
+        return s;
+    }
+
+    /** @return {@code true} if the downloaded zip must match {@link #sha256()} */
+    public boolean isPinned() { return sha256 != null; }
 
     /**
      * Authentication material for a remote fetch.

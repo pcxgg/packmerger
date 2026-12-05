@@ -504,6 +504,11 @@ configured refresh policy. If a fetch fails but a cached copy exists,
 PackMerger uses the cache and logs a warning — transient network failures
 don't take your pack offline.
 
+`sha256: "<64 hex digits>"` pins a remote pack to one exact zip: a download
+with another hash is discarded, a cached copy with another hash is deleted
+instead of merged, and while the cached copy matches the pin nothing is
+downloaded.
+
 ### Profiles / Presets
 
 Flip between whole pack compositions atomically — useful for seasonal events

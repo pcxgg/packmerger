@@ -1397,7 +1397,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         for (FetchResult r : results) {
             switch (r.status()) {
                 case FETCHED -> logger.remote(r.alias() + ": fetched (" + r.detail() + ")");
-                case NOT_MODIFIED -> logger.remote(r.alias() + ": cached (304)");
+                case NOT_MODIFIED -> logger.remote(r.alias() + ": cached (" + r.detail() + ")");
                 case ERROR_USING_CACHE -> logger.warning("[remote] " + r.alias()
                         + ": fetch failed — using cached copy (" + r.detail() + ")");
                 case ERROR_NO_CACHE -> logger.error("[remote] " + r.alias()

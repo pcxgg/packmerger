@@ -809,7 +809,8 @@ public class PackMergerCommand {
         return switch (r.status()) {
             case FETCHED -> "<green>✓</green> <white>" + r.alias() + "</white> <gray>— fetched ("
                     + r.detail() + ")</gray>";
-            case NOT_MODIFIED -> "<green>✓</green> <white>" + r.alias() + "</white> <gray>— cached (304)</gray>";
+            case NOT_MODIFIED -> "<green>✓</green> <white>" + r.alias() + "</white> <gray>— cached ("
+                    + r.detail() + ")</gray>";
             case ERROR_USING_CACHE -> "<yellow>!</yellow> <white>" + r.alias()
                     + "</white> <gray>— fetch failed; using cache (" + r.detail() + ")</gray>";
             case ERROR_NO_CACHE -> "<red>✗</red> <white>" + r.alias()

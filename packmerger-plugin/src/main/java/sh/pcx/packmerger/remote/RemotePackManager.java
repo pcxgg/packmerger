@@ -18,11 +18,14 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.HashMap;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -152,6 +155,31 @@ public class RemotePackManager {
             return failure(spec, cacheFile, msg);
         }
 
+        // A pinned pack whose cached copy already has the pinned hash needs no download;
+        // a cached copy with another hash is not the pinned pack and is never merged.
+        if (spec.isPinned() && cacheFile.isFile()) {
+            String cached;
+            try {
+                cached = sha256Hex(cacheFile);
+            } catch (IOException e) {
+                cached = null;
+            }
+            if (spec.sha256().equals(cached)) {
+                logger.debug("[remote] " + spec.alias() + ": cached copy matches the pinned SHA-256; not downloading");
+                return new FetchResult(spec.alias(), FetchResult.Status.NOT_MODIFIED,
+                        "pinned SHA-256 matches the cached copy");
+            }
+            logger.warning("[remote] " + spec.alias() + ": cached copy does not match the pinned sha256; discarding it");
+            try {
+                Files.deleteIfExists(cacheFile.toPath());
+                Files.deleteIfExists(metaFile.toPath());
+            } catch (IOException e) {
+                String msg = "could not delete a cached copy that does not match the pinned sha256: " + e.getMessage();
+                logger.warning("[remote] " + spec.alias() + ": " + msg);
+                return new FetchResult(spec.alias(), FetchResult.Status.ERROR_NO_CACHE, msg);
+            }
+        }
+
         // Conditional headers only make sense while the cached zip is still there: if
         // someone deleted it, a 304 would leave nothing to merge.
         CachedMeta meta = cacheFile.isFile() ? loadMeta(metaFile) : null;
@@ -201,10 +229,19 @@ public class RemotePackManager {
 
                 // Stream to a temp file, then atomic-rename so a torn or oversized
                 // download never replaces a good cached copy.
-                long written = copyCapped(body, tmp.toPath(), caps.maxRemoteDownloadBytes());
+                MessageDigest digest = sha256();
+                long written = copyCapped(body, tmp.toPath(), caps.maxRemoteDownloadBytes(), digest);
                 if (written < 0) {
                     Files.deleteIfExists(tmp.toPath());
                     String msg = tooLargeMessage(-1, caps);
+                    logger.warning("[remote] " + spec.alias() + ": " + msg);
+                    return failure(spec, cacheFile, msg);
+                }
+                String downloadedSha256 = HexFormat.of().formatHex(digest.digest());
+                if (spec.isPinned() && !spec.sha256().equals(downloadedSha256)) {
+                    Files.deleteIfExists(tmp.toPath());
+                    String msg = "SHA-256 mismatch (pinned " + spec.sha256().substring(0, 12) + "…, downloaded "
+                            + downloadedSha256.substring(0, 12) + "…); download discarded";
                     logger.warning("[remote] " + spec.alias() + ": " + msg);
                     return failure(spec, cacheFile, msg);
                 }
@@ -247,6 +284,11 @@ public class RemotePackManager {
      * @return the bytes written, or {@code -1} if the cap was exceeded
      */
     static long copyCapped(InputStream in, Path target, long cap) throws IOException {
+        return copyCapped(in, target, cap, null);
+    }
+
+    /** {@link #copyCapped(InputStream, Path, long)} that also feeds every byte to {@code digest} (may be null). */
+    static long copyCapped(InputStream in, Path target, long cap, MessageDigest digest) throws IOException {
         long total = 0;
         byte[] buf = new byte[64 * 1024];
         try (OutputStream out = Files.newOutputStream(target)) {
@@ -255,9 +297,29 @@ public class RemotePackManager {
                 total += n;
                 if (cap > 0 && total > cap) return -1;
                 out.write(buf, 0, n);
+                if (digest != null) digest.update(buf, 0, n);
             }
         }
         return total;
+    }
+
+    private static MessageDigest sha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+    }
+
+    /** @return the lowercase hex SHA-256 of {@code file} */
+    public static String sha256Hex(File file) throws IOException {
+        MessageDigest digest = sha256();
+        byte[] buf = new byte[64 * 1024];
+        try (InputStream in = Files.newInputStream(file.toPath())) {
+            int n;
+            while ((n = in.read(buf)) != -1) digest.update(buf, 0, n);
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     /**

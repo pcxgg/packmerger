@@ -38,7 +38,7 @@ public class ConfigManager {
      * so {@link #load()} can surface a one-line notice on older configs (we never
      * rewrite the file, since it carries operator comments).
      */
-    private static final int CURRENT_CONFIG_VERSION = 9;
+    private static final int CURRENT_CONFIG_VERSION = 10;
 
     /** Default kick message for {@code distribution.enforce-required}. */
     static final String DEFAULT_KICK_MESSAGE =
@@ -574,7 +574,17 @@ public class ConfigManager {
                             authSection.getString("password"));
                 }
 
-                remotePacks.add(new RemoteSpec(alias, url, refresh, auth, allowHttp));
+                String sha256;
+                try {
+                    sha256 = RemoteSpec.normalizeSha256(s.getString("sha256"));
+                } catch (IllegalArgumentException e) {
+                    // A broken pin must not silently merge unverified content: skip the pack.
+                    plugin.getLogger().log(Level.WARNING,
+                            "remote-pack '" + alias + "': " + e.getMessage() + " — skipping this pack");
+                    continue;
+                }
+
+                remotePacks.add(new RemoteSpec(alias, url, refresh, auth, allowHttp, sha256));
             }
         }
 

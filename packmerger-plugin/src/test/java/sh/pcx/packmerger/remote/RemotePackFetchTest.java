@@ -153,6 +153,62 @@ class RemotePackFetchTest {
         for (String w : warnings) assertFalse(w.contains("s3cr3t"), w);
     }
 
+    private RemoteSpec pinned(String url, byte[] expected) throws Exception {
+        String hex = java.util.HexFormat.of().formatHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest(expected));
+        return new RemoteSpec("pack", url, "on-startup", RemoteSpec.AuthSpec.NONE, true, hex.toUpperCase());
+    }
+
+    @Test
+    void pinnedDownloadWithTheRightHashIsCached() throws Exception {
+        body.set(bytes(500));
+        FetchResult r = manager(0).fetchInto(pinned(url(), bytes(500)), dir.toFile());
+        assertEquals(FetchResult.Status.FETCHED, r.status());
+        assertEquals(500, Files.size(dir.resolve("pack.zip")));
+    }
+
+    @Test
+    void pinnedDownloadWithAnotherHashIsDiscarded() throws Exception {
+        body.set(bytes(501));
+        FetchResult r = manager(0).fetchInto(pinned(url(), bytes(500)), dir.toFile());
+        assertEquals(FetchResult.Status.ERROR_NO_CACHE, r.status());
+        assertTrue(r.detail().contains("SHA-256 mismatch"), r.detail());
+        assertFalse(Files.exists(dir.resolve("pack.zip")));
+        assertFalse(Files.exists(dir.resolve("pack.zip.part")));
+    }
+
+    @Test
+    void pinnedCacheThatMatchesSkipsTheNetwork() throws Exception {
+        Files.write(dir.resolve("pack.zip"), bytes(500));
+        status.set(500); // would fail if a request were made
+        FetchResult r = manager(0).fetchInto(pinned(url(), bytes(500)), dir.toFile());
+        assertEquals(FetchResult.Status.NOT_MODIFIED, r.status());
+        assertNull(ifNoneMatch.get());
+        assertEquals(500, Files.size(dir.resolve("pack.zip")));
+    }
+
+    @Test
+    void pinnedCacheThatDoesNotMatchIsDroppedAndRefetchedUnconditionally() throws Exception {
+        body.set(bytes(500));
+        RemotePackManager m = manager(0);
+        assertEquals(FetchResult.Status.FETCHED, m.fetchInto(spec(url()), dir.toFile()).status());
+        // The pin now names other content; the origin still serves the old bytes.
+        FetchResult r = m.fetchInto(pinned(url(), bytes(400)), dir.toFile());
+        assertNull(ifNoneMatch.get(), "no conditional request: the cached copy is not the pinned pack");
+        assertEquals(FetchResult.Status.ERROR_NO_CACHE, r.status());
+        assertFalse(Files.exists(dir.resolve("pack.zip")), "the unpinned copy is never merged");
+    }
+
+    @Test
+    void sha256PinIsNormalisedAndValidated() {
+        String hex = "ab".repeat(32);
+        assertEquals(hex, RemoteSpec.normalizeSha256("  sha256:" + hex.toUpperCase() + " "));
+        assertNull(RemoteSpec.normalizeSha256(" "));
+        assertThrows(IllegalArgumentException.class, () -> RemoteSpec.normalizeSha256("abc"));
+        assertThrows(IllegalArgumentException.class, () -> RemoteSpec.normalizeSha256("zz".repeat(32)));
+        assertFalse(spec(url()).isPinned());
+    }
+
     @Test
     void redactUrl() {
         assertEquals("https://example.com/p.zip", RemotePackManager.redactUrl("https://example.com/p.zip"));

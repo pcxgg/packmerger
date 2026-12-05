@@ -11,7 +11,7 @@
 # startup if this is older than the plugin expects, so you know to review the
 # latest config.yml for newly added options. Missing keys always fall back to
 # safe defaults, so upgrades never break — this is purely informational.
-config-version: 9
+config-version: 10
 
 # =============================================================================
 # Server Identity
@@ -69,7 +69,14 @@ priority:
 #
 # SECURITY: PackMerger does not validate the pack's contents beyond normal
 # merge validation. You're trusting whatever is at the URL. Pin to a
-# specific release tag or checksum in the URL when possible.
+# specific release tag in the URL when possible, and set 'sha256' to pin the
+# exact zip.
+#
+# sha256 (optional, ADDED in config-version 10): the SHA-256 the downloaded zip
+# must have (64 hex digits; a "sha256:" prefix is accepted). A download with
+# another hash is discarded and logged; a cached copy with another hash (after
+# you change the pin) is deleted, never merged. While the cached copy matches the
+# pin, no download is made at all. An invalid value skips the pack with a warning.
 #
 # Environment-variable substitution is supported in url / auth fields —
 # write "${VAR_NAME}" to pull from the server process's environment rather
@@ -80,6 +87,7 @@ remote-packs:
 #  quality-armory:
 #    url: "https://github.com/user/repo/releases/latest/download/pack.zip"
 #    refresh: "on-startup"
+#    sha256: "<64 hex digits>"       # optional pin
 #    # auth block is optional
 #    auth:
 #      type: "bearer"                 # "none", "bearer", or "basic"
