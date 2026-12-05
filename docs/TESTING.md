@@ -41,12 +41,33 @@ Highest-value targets once a harness exists:
 Run against a real server before tagging a release. One jar targets Paper, Folia and
 Spigot 1.21.4 through 26.3, so smoke-test on **Paper, Folia and Spigot**. The automated
 smoke environments (`plugwrightTestPaper1214`, `plugwrightTestFolia`, `plugwrightTestSpigot`,
-see the README) cover enable, first publish, a joining player's pack and `/pm status`;
-the steps below cover the rest.
+see the README) cover enable, first publish, a joining player's pack and its status, `/pm status`,
+`/pm apply @a`, tab completion, a required pack's prompt and the enforce-required kick, and
+configuration-phase delivery (or its fallback); the steps below cover the rest, and a vanilla client.
+
+Last smoke run (1.4.0, all 7 smoke tests passed on each):
+
+| Platform | Build |
+|---|---|
+| Paper 1.21.4 | 1.21.4-232 |
+| Paper 1.21.11 | 1.21.11-132 (`-Pe2ePaperVersion=1.21.11`) |
+| Folia 1.21.4 | 1.21.4-6 (`-Pe2eFoliaVersion=1.21.4`) |
+| Folia 1.21.11 | 1.21.11-14 (`-Pe2eFoliaVersion=1.21.11`) |
+| Folia 26.3 | 26.3-30 |
+| Spigot 1.21.4 | 4458-Spigot-73860e0-fb3f2b6, on Java 21 (see the README for running it) |
+| Spigot 1.21.11 | 4598-Spigot-56165ca-d74c5d8 (`-Pe2eSpigotVersion=1.21.11`) |
+| Spigot 26.3 | 4665-Spigot-bed90fc-227878d |
+
+Configuration-phase delivery offered the pack before join on Paper 1.21.11, Folia 1.21.11 and
+Folia 26.3; on the 1.21.4 servers and Spigot it logged the notice and `/pm status` reported the
+join-time path. Paper 26.3 runs the full suite (`plugwrightTest`), not the smoke file.
 
 ### Paper
 
 1. Drop the shaded jar in `plugins/`, start a Paper **26.3** server (Java 25), and again a Paper **1.21.4** server (Java 21; the jar is compiled against the 1.21.4 API).
+   With `distribution.configuration-phase.enabled: true` on Paper 1.21.7+, join with a vanilla
+   client and confirm the pack prompt appears while connecting and is not shown again after join
+   (the smoke test checks this with a protocol-level bot only).
 2. Confirm enable: console shows `PackMerger enabled!` and (at `log-level: debug`)
    the pack-format registry line reporting the server's Minecraft version.
 3. `/pm status` — reports the current merged pack + URL.

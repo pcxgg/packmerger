@@ -54,15 +54,17 @@ One jar runs on all of these (`api-version: 1.21.4`):
 
 | Server | Versions | Tested |
 |---|---|---|
-| **Paper** | 1.21.4 through 26.3 | full e2e suite on 26.3; smoke test on 1.21.4 |
-| **Folia** | 1.21.4 through 26.3 | smoke test on 26.3 |
-| **Spigot** | 1.21.4 through 26.3 | smoke test on 26.3 |
+| **Paper** | 1.21.4 through 26.3 | full e2e suite on 26.3; smoke test on 1.21.4 and 1.21.11 |
+| **Folia** | 1.21.4 through 26.3 | smoke test on 1.21.4, 1.21.11 and 26.3 |
+| **Spigot** | 1.21.4 through 26.3 | smoke test on 1.21.4 (on Java 21), 1.21.11 and 26.3 |
+| **Velocity / BungeeCord** (proxy plugins) | Velocity 3.4+, BungeeCord 1.21+ | no smoke environment; the 1.4 proxy handshake and `/pmproxy` are unit-tested only, not run on a real proxy |
 
 - **Java 21** or newer (whatever the server version needs: Java 21 for 1.21.x, Java 25 for 26.x)
 - The plugin is compiled against the Paper 1.21.4 API for its Paper/Folia layer and against the Spigot 1.21.4 API for everything else, so it uses no API newer than the oldest supported release.
 - **Folia:** `folia-supported: true` — every scheduler call routes through Paper/Folia's region-aware APIs, and every player is touched on its own region.
 - **Spigot:** Spigot has no Adventure, so the jar carries adventure-platform-bukkit and MiniMessage (about 1 MB) and loads them in its own isolated classloader on Spigot only; on Paper and Folia the server's Adventure is used. Commands are a Bukkit command with the same tree and tab completion.
-- The smoke tests cover enabling, the first merge and upload, offering the pack to a joining bot and tracking its status, and `/pm status`. The rest of the feature set is exercised on Paper 26.3 only.
+- The smoke tests cover enabling, the first merge and upload, offering the pack to a joining bot and tracking its status, `/pm status`, `/pm apply @a`, `/pm` tab completion, a required pack's prompt and the `enforce-required` kick on decline, and configuration-phase delivery: offered before join on Paper and Folia 1.21.11 and 26.3, the join-time fallback with a notice on Paper/Folia 1.21.4 and Spigot. The bots are protocol-level clients (mineflayer / minecraft-protocol), not the vanilla client, so they answer pack offers without downloading or applying the pack. The rest of the feature set is exercised on Paper 26.3 only, and some of it on no real server or service at all (the proxy handshake on a real proxy, per-version variants, Bedrock conversion with Geyser, a real S3 bucket, Discord webhooks).
+- Versions between those listed were not run; the jar uses no API newer than 1.21.4 except where it checks for it at runtime (the configuration-phase event, Paper 1.21.7+).
 
 ## Installation
 
@@ -127,8 +129,18 @@ Smoke environments for the other platforms run `smoke.spec.ts` only and are not 
 ./gradlew :packmerger-plugin:plugwrightTestSpigot      # Spigot 26.3, 25586/25596/28586
 ```
 
-The Spigot server is built with BuildTools on first use (a few minutes; cached under
-`src/test/e2e/generated/spigot-buildtools/`), or pass `-PspigotJar=/path/to/spigot-26.3.jar`.
+Each takes another release of its platform: `-Pe2ePaperVersion=1.21.11`, `-Pe2eFoliaVersion=1.21.4`,
+`-Pe2eSpigotVersion=1.21.11` (the Paper environment keeps its `paper1214` name). The Spigot server is built
+with BuildTools on first use (a few minutes; cached under `src/test/e2e/generated/spigot-buildtools/` as
+`spigot-<version>.jar`), or pass `-PspigotJar=/path/to/spigot.jar`.
+
+Spigot 1.21.4 needs Java 21 or older both to build (BuildTools) and to run (it refuses Java 25), while the
+plugwright server runs on the project's Java 25 toolchain. To run it: build the jar with BuildTools on a
+JDK 21 and put it in `spigot-buildtools/spigot-1.21.4.jar`, run
+`./gradlew :packmerger-plugin:plugwrightTestSpigot -Pe2eSpigotVersion=1.21.4` once (it provisions the
+server, then fails to start it), set `javaPath` in `packmerger-plugin/build/tmp/plugwright/spigot.json` to
+the JDK 21 `java`, and start the runner yourself with stdin held open (it stops the server when stdin ends):
+`tail -f /dev/null | node ../plugwright/runner-package/dist/cli.js --config packmerger-plugin/build/tmp/plugwright/spigot.json`.
 
 CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suite.
 Even so, every Gradle invocation resolves the plugwright Gradle plugin, so each job first runs
@@ -801,7 +813,7 @@ When enabled, a background thread watches the `packs/` folder for file system ev
 - **Self-heal.** If a client reports `FAILED_DOWNLOAD` or `DISCARDED` for PackMerger's pack, it is sent again after `retry.delay-ticks`, at most `retry.max-attempts` times per session. `INVALID_URL` and `FAILED_RELOAD` are not retried; the console explains what to check instead. Status reports for other plugins' packs are ignored.
 - **Required packs.** `required: true` sets the client flag. With `enforce-required.enabled: true`, PackMerger also kicks players who decline, or whose download still fails after the retries.
 - **Bedrock players.** With Floodgate or Geyser installed, Bedrock players are not sent the Java pack (`skip-bedrock-players`).
-- **Configuration-phase delivery** (`configuration-phase.enabled`, off by default). On Paper and Folia 1.21.7 and newer the pack is offered while the client is still connecting, the way vanilla sends `server.properties`' pack, so players enter the world with it applied. The connection waits for the client's answer (up to `timeout-seconds`). A player who loaded it is not sent it again at join; one who declined a required pack is disconnected before joining when `enforce-required` is on. A failed or timed-out download, a pack published while the player was connecting, and every later send (new packs, `/pm apply`, retries) use the join-time path as before. On Spigot and older Paper the option logs a notice and the pack is sent at join; `/pm status` shows which path is in use (`Delivery: ...`).
+- **Configuration-phase delivery** (`configuration-phase.enabled`, off by default). On Paper and Folia 1.21.7 and newer the pack is offered while the client is still connecting, the way vanilla sends `server.properties`' pack, so players enter the world with it applied. The connection waits for the client's answer (up to `timeout-seconds`). A player who loaded it is not sent it again at join; one who declined a required pack is disconnected before joining when `enforce-required` is on. A failed or timed-out download, a pack published while the player was connecting, and every later send (new packs, `/pm apply`, retries) use the join-time path as before. On Spigot and older Paper the option logs a notice and the pack is sent at join; `/pm status` shows which path is in use (`Delivery: ...`). The smoke tests exercise it with a protocol-level client on Paper and Folia 1.21.11 and 26.3 (offered once before join, not again after); it has not been tried with a vanilla client.
 - **Per-client-version variants** (`variants`, off by default). For servers that let older or newer clients in through ViaVersion/ViaBackwards: each entry names a band of client protocol numbers and their pack format (`legacy: {protocols: "763", pack-format: 15}`; a range `"a-b"` when the protocols share a format). After every publish PackMerger decides per band: if the clients read overlays (format 18 / 1.20.2 and newer) and the merged pack declares their format, they get the merged pack and its overlays do the work; otherwise a zip of its own is built (the overlays meant for that format applied, `pack.mcmeta` declaring exactly it), stored in `output/.variants/` and uploaded next to the pack with its own SHA-1 and URL: self-host serves it at `<pack URL>?variant=<sha1>`, S3 under its content address (stable strategy: `<server>-merged-pack-<name>.zip`), Polymath under the id `<id>-<name>`. Players are sent the variant for their client's protocol, which this server reads from ViaVersion (without ViaVersion everyone gets the merged pack; `/pm status` says so). With `proxy-notify` the variants are relayed too, and the PackMerger proxy plugin picks one by the connection's protocol. S3 retention and the self-host snapshot pruning keep every published variant, presigned S3 URLs of variants are re-signed like the pack's, and a rollback keeps the previous pack together with its variants (the variants are rebuilt from the pack that is actually published). A variant that fails to build or upload is left out and its clients get the merged pack.
 
 ## Troubleshooting
