@@ -34,4 +34,15 @@ class FileWatcherRelevanceTest {
         assertFalse(FileWatcher.isRelevant(Path.of("my-pack", "assets", ".en_us.json.swp")));
         assertFalse(FileWatcher.isRelevant(Path.of("")));
     }
+
+    @Test
+    void inotifyLimitsAreAWarningNotAnError() {
+        String notice = FileWatcher.osLimitNotice(new java.io.IOException(
+                "User limit of inotify instances reached or too many open files"));
+        assertNotNull(notice);
+        assertTrue(notice.contains("fs.inotify.max_user_instances"), notice);
+        assertNotNull(FileWatcher.osLimitNotice(new java.io.IOException("User limit of inotify watches reached")));
+        assertNull(FileWatcher.osLimitNotice(new java.io.IOException("Permission denied")));
+        assertNull(FileWatcher.osLimitNotice(new java.io.IOException()));
+    }
 }

@@ -159,13 +159,31 @@ public class FileWatcher {
             } catch (ClosedWatchServiceException e) {
                 // Expected during shutdown — stop() closes the watch service
             } catch (IOException e) {
-                logger.error("File watcher error", e);
+                String limit = osLimitNotice(e);
+                if (limit != null) {
+                    logger.warning(limit);
+                } else {
+                    logger.error("File watcher error", e);
+                }
             }
         }, "PackMerger-FileWatcher");
 
         // Daemon thread so it doesn't prevent server shutdown
         watchThread.setDaemon(true);
         watchThread.start();
+    }
+
+    /**
+     * @return an operator-facing warning when the watcher failed because the OS ran out of
+     *         file-watch handles (Linux inotify instance or watch limits), which is a host
+     *         setting and not a PackMerger error; {@code null} for any other failure
+     */
+    static String osLimitNotice(IOException e) {
+        String message = String.valueOf(e.getMessage());
+        if (!message.toLowerCase(java.util.Locale.ROOT).contains("inotify")) return null;
+        return "Hot reload is off: the operating system refused a file watcher (" + message + "). "
+                + "Raise fs.inotify.max_user_instances / fs.inotify.max_user_watches (sysctl) and restart, "
+                + "or run /pm merge after changing packs.";
     }
 
     /**
