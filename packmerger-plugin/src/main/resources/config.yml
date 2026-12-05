@@ -11,7 +11,7 @@
 # startup if this is older than the plugin expects, so you know to review the
 # latest config.yml for newly added options. Missing keys always fall back to
 # safe defaults, so upgrades never break — this is purely informational.
-config-version: 10
+config-version: 11
 
 # =============================================================================
 # Server Identity
@@ -921,13 +921,16 @@ distribution:
 # =============================================================================
 
 # Convert the merged Java pack into a Bedrock resource pack (+ Geyser custom-item
-# mappings) so Bedrock/Floodgate players see the same custom items as Java players.
+# mappings) so Bedrock players see the same custom items as Java players.
 #
-# SCOPE: this converts 2D custom item icons declared via the 1.21.4+ item-definition
-# format (custom_model_data → model → layer0 texture). 3D block/geometry models are
-# not yet converted. The generated .mcpack + <name>.geyser.json are written to
-# output/bedrock/ and, when auto-deploy is on, copied into Geyser's packs/ and
-# custom_mappings/ folders (restart Geyser or reload it to apply).
+# SCOPE: item definitions (1.21.4+ items/*.json: range_dispatch, select and
+# condition on custom_model_data and the other properties Geyser supports),
+# legacy custom_model_data overrides in models/item/*.json, models with parents,
+# and (convert-3d) 3D models that convert faithfully. The mappings use Geyser's
+# format version 2, which needs a Geyser build with custom item API v2. The
+# generated .mcpack + <name>.geyser.json are written to output/bedrock/ and, when
+# auto-deploy is on, copied into Geyser's packs/ and custom_mappings/ folders
+# (restart Geyser or reload it to apply).
 #
 # Disabled by default — enable it only if you run Geyser, and verify the result with
 # a Bedrock client.
@@ -940,6 +943,25 @@ bedrock:
   # The .mcpack's manifest version is derived from its content, so Bedrock clients
   # download it again whenever the converted items change.
   geyser-folder: ""
+  # Item definitions outside the minecraft namespace (assets/nexo/items/ruby.json)
+  # are item models: plugins put them on an item with the item_model component,
+  # and the pack does not say which item. Geyser maps item models per Java item,
+  # so each one is mapped under these items. List every material your item
+  # plugins use for custom items. ADDED in config-version 11.
+  # Default: [minecraft:paper]
+  item-model-base-items:
+    - minecraft:paper
+  # Per item model, the Java items to map it under instead of the list above.
+  # ADDED in config-version 11. Example:
+  #   item-model-base-item-overrides:
+  #     "nexo:ruby_sword": [minecraft:diamond_sword]
+  item-model-base-item-overrides: {}
+  # Convert 3D models (elements, no layer0) to Bedrock geometry and attachables,
+  # only where the result keeps the model's look: one texture, no face UV
+  # rotation, single-axis element rotation, a static texture. Java display
+  # transforms (in-hand position) are not converted. Others are skipped and
+  # listed with bedrock.debug. ADDED in config-version 11. Default: true
+  convert-3d: true
   # Verbose per-item conversion logging (lists every item/model that was skipped).
   debug: false
 

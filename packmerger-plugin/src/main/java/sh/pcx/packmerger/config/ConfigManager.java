@@ -38,7 +38,7 @@ public class ConfigManager {
      * so {@link #load()} can surface a one-line notice on older configs (we never
      * rewrite the file, since it carries operator comments).
      */
-    private static final int CURRENT_CONFIG_VERSION = 10;
+    private static final int CURRENT_CONFIG_VERSION = 11;
 
     /** Default kick message for {@code distribution.enforce-required}. */
     static final String DEFAULT_KICK_MESSAGE =
@@ -123,6 +123,15 @@ public class ConfigManager {
 
     /** Verbose per-item conversion logging. */
     private boolean bedrockDebug;
+
+    /** Java items custom item models are mapped under ({@code bedrock.item-model-base-items}). */
+    private List<String> bedrockItemModelBaseItems = List.of("minecraft:paper");
+
+    /** Per item model, the Java items to map it under instead. */
+    private Map<String, List<String>> bedrockItemModelOverrides = Map.of();
+
+    /** Whether 3D models are converted to Bedrock geometry ({@code bedrock.convert-3d}). */
+    private boolean bedrockConvert3d;
 
     // -------------------------------------------------------------------------
     // Merge settings
@@ -637,6 +646,17 @@ public class ConfigManager {
         bedrockAutoDeploy = config.getBoolean("bedrock.auto-deploy-to-geyser", true);
         bedrockGeyserFolder = config.getString("bedrock.geyser-folder", "");
         bedrockDebug = config.getBoolean("bedrock.debug", false);
+        bedrockConvert3d = config.getBoolean("bedrock.convert-3d", true);
+        java.util.function.Consumer<String> bedrockWarn = m -> plugin.getLogger().log(Level.WARNING, m);
+        bedrockItemModelBaseItems = config.contains("bedrock.item-model-base-items")
+                ? BedrockItemModels.ids(config.get("bedrock.item-model-base-items"),
+                        "bedrock.item-model-base-items", bedrockWarn)
+                : List.of("minecraft:paper");
+        org.bukkit.configuration.ConfigurationSection bedrockOverrides =
+                config.getConfigurationSection("bedrock.item-model-base-item-overrides");
+        bedrockItemModelOverrides = Map.copyOf(BedrockItemModels.overrides(
+                bedrockOverrides == null ? null : bedrockOverrides.getValues(false),
+                "bedrock.item-model-base-item-overrides", bedrockWarn));
 
         // Validation
         packFormatCheckMode = config.getString("validation.pack-format-check", "warn");
@@ -793,6 +813,15 @@ public class ConfigManager {
 
     /** @return {@code true} for verbose per-item Bedrock conversion logging */
     public boolean isBedrockDebug() { return bedrockDebug; }
+
+    /** @return the Java items custom item models are mapped under (may be empty) */
+    public List<String> getBedrockItemModelBaseItems() { return bedrockItemModelBaseItems; }
+
+    /** @return per item model id, the Java items to map it under instead of the defaults */
+    public Map<String, List<String>> getBedrockItemModelOverrides() { return bedrockItemModelOverrides; }
+
+    /** @return {@code true} to convert 3D models to Bedrock geometry where faithful (default {@code true}) */
+    public boolean isBedrockConvert3d() { return bedrockConvert3d; }
 
     // -------------------------------------------------------------------------
     // Getters — Merge

@@ -1580,7 +1580,10 @@ public class PackMergerBootstrap implements PackMergerApi {
             bedrockOut.mkdirs();
             String packName = "PackMerger-" + configManager.getServerName();
             BedrockConversionResult result = new BedrockConverter(
-                    new BedrockConverterOptions(packName, configManager.isBedrockDebug()))
+                    new BedrockConverterOptions(packName, configManager.isBedrockDebug(),
+                            configManager.getBedrockItemModelBaseItems(),
+                            configManager.getBedrockItemModelOverrides(),
+                            configManager.isBedrockConvert3d()))
                     .convert(mergedPack.toPath(), bedrockOut.toPath());
 
             if (configManager.isBedrockDebug()) {
@@ -1594,7 +1597,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                 return;
             }
             logger.info("[bedrock] converted " + result.itemsConverted() + " item(s), "
-                    + result.texturesCopied() + " texture(s) → " + result.mcpackFile().getFileName()
+                    + result.texturesCopied() + " texture(s), " + result.geometriesConverted() + " 3D model(s) → " + result.mcpackFile().getFileName()
                     + " (manifest version " + result.manifestVersion() + ")");
 
             String deployedTo = null;
