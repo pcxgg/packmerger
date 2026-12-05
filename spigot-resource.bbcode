@@ -1,11 +1,11 @@
 [CENTER]
 [IMG]https://raw.githubusercontent.com/pcxgg/Branding/main/PackMerger/branding/BANNER.png[/IMG]
 
-[SIZE=5]Merge, Host, and Distribute Multiple Resource Packs on Paper 26.1+[/SIZE]
+[SIZE=5]Merge, Host, and Distribute Multiple Resource Packs on Paper, Folia and Spigot 1.21.4+[/SIZE]
 
 [URL='https://github.com/pcxgg/PackMerger/actions/workflows/release.yml'][IMG]https://github.com/pcxgg/PackMerger/actions/workflows/release.yml/badge.svg[/IMG][/URL]
 
-[IMG]https://img.shields.io/badge/Paper-26.1%2B-blue[/IMG] [IMG]https://img.shields.io/badge/Java-25%2B-orange[/IMG] [URL='https://github.com/pcxgg/PackMerger/releases/latest'][IMG]https://img.shields.io/github/v/release/pcxgg/PackMerger?color=green&label=latest&include_prereleases[/IMG][/URL] [URL='https://github.com/pcxgg/PackMerger'][IMG]https://img.shields.io/github/stars/pcxgg/PackMerger?style=flat&color=yellow[/IMG][/URL]
+[IMG]https://img.shields.io/badge/Paper%20%7C%20Folia%20%7C%20Spigot-1.21.4%2B-blue[/IMG] [IMG]https://img.shields.io/badge/Java-21%2B-orange[/IMG] [URL='https://github.com/pcxgg/PackMerger/releases/latest'][IMG]https://img.shields.io/github/v/release/pcxgg/PackMerger?color=green&label=latest&include_prereleases[/IMG][/URL] [URL='https://github.com/pcxgg/PackMerger'][IMG]https://img.shields.io/github/stars/pcxgg/PackMerger?style=flat&color=yellow[/IMG][/URL]
 [/CENTER]
 
 [CENTER][SIZE=5][COLOR=#ED3A3D][B]━━━━━━━━━━ Downloads ━━━━━━━━━━[/B][/COLOR][/SIZE][/CENTER]
@@ -18,7 +18,7 @@
 
 [CENTER][SIZE=5][COLOR=#ED3A3D][B]━━━━━━━━━━ Overview ━━━━━━━━━━[/B][/COLOR][/SIZE][/CENTER]
 
-[B]PackMerger[/B] is a Paper plugin that merges multiple Minecraft resource packs into a single pack, hosts it via a built-in HTTP server or Polymath, and automatically distributes it to players on join. Designed for servers and networks that need to combine packs from different sources — UI overhauls, mechanics plugins like QualityArmory, custom model packs — into one seamless download.
+[B]PackMerger[/B] is a Paper, Folia and Spigot plugin that merges multiple Minecraft resource packs into a single pack, hosts it via a built-in HTTP server or Polymath, and automatically distributes it to players on join. Designed for servers and networks that need to combine packs from different sources — UI overhauls, mechanics plugins like QualityArmory, custom model packs — into one seamless download.
 
 Instead of forcing players to manually install or merge packs, drop your packs into a folder, configure priority, and PackMerger handles the rest: intelligent JSON merging, SHA-1 hash tracking, per-server composition, and hot reload during development.
 
@@ -44,16 +44,16 @@ Instead of forcing players to manually install or merge packs, drop your packs i
 [*][B]Custom Overrides[/B] - Drop a [FONT=Courier New]pack.mcmeta[/FONT] or [FONT=Courier New]pack.png[/FONT] into the packs folder to override the merged metadata/icon.
 [*][B]Plugin API + Bukkit Events[/B] - Other plugins add their own pack with [FONT=Courier New]PackMergerApi.registerPack[/FONT] (dropped automatically when they disable) and react to [FONT=Courier New]PackMergedEvent[/FONT], [FONT=Courier New]PackUploadedEvent[/FONT], [FONT=Courier New]PackValidationFailedEvent[/FONT], and more — without log-scraping.
 [*][B]Other Pack Hosts Fixed For You[/B] - Detects ItemsAdder, Oraxen and Nexo hosting or sending their own pack (and ItemsAdder zip protection / JSON compression); [FONT=Courier New]/pm fixup <plugin>[/FONT] backs up their config and writes the fix.
-[*][B]Brigadier Commands[/B] - Full tab completion via Paper's modern command API; all player-facing text is externalized in [FONT=Courier New]messages_en.yml[/FONT].
+[*][B]Brigadier Commands[/B] - Full tab completion via Paper's modern command API (on Spigot, the same command tree as a Bukkit command with tab completion); all player-facing text is externalized in [FONT=Courier New]messages_en.yml[/FONT].
 [*][B]Lean Jar[/B] - Ships ~360 KB; heavy optional dependencies (the S3 SDK) are downloaded on first enable and verified by SHA-256.
 [/LIST]
 
 [CENTER][SIZE=5][COLOR=#ED3A3D][B]━━━━━━━━━━ Requirements ━━━━━━━━━━[/B][/COLOR][/SIZE][/CENTER]
 
 [LIST]
-[*][B]Paper 26.1+[/B] (one jar for 26.1, 26.2 and 26.3; tested on 26.3)
-[*][B]Java 25+[/B]
-[*]Tested on Paper and Folia-compatible forks
+[*][B]Paper, Folia or Spigot 1.21.4 through 26.3[/B] (one jar)
+[*][B]Java 21+[/B] (whatever your server version needs: Java 21 for 1.21.x, Java 25 for 26.x)
+[*]Tested: full automated suite on Paper 26.3; automated smoke tests on Paper 1.21.4 and 1.21.11, Folia 1.21.4, 1.21.11 and 26.3, and Spigot 1.21.4, 1.21.11 and 26.3
 [/LIST]
 
 [COLOR=#27ae60][B]New in v1.3.0:[/B] every player gets the pack every time (no more silent skips for returning players, early joiners or failed downloads), self-hosting that tells you exactly what to open or set, 19 plugin integrations with a watcher that re-merges when a plugin rebuilds its pack, correct merging of 1.21.4+ item definitions, a pack registration API for other plugins, [FONT=Courier New]/pm fixup[/FONT] for ItemsAdder/Oraxen/Nexo hosting conflicts, and a BungeeCord proxy plugin. Update the proxy plugin together with the backends.[/COLOR]
