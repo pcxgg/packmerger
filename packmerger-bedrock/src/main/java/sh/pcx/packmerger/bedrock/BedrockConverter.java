@@ -9,15 +9,16 @@ import com.google.gson.JsonParser;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
@@ -25,22 +26,33 @@ import java.util.zip.ZipOutputStream;
 
 /**
  * Converts the custom items in a merged <em>Java</em> resource pack into a Bedrock
- * resource pack plus a <a href="https://wiki.geysermc.org/geyser/custom-items/">Geyser
- * custom-item mappings</a> file, so Bedrock (Floodgate) players see the same custom
- * item icons as Java players.
+ * resource pack plus a <a href="https://geysermc.org/wiki/geyser/custom-items/">Geyser
+ * custom-item mappings</a> file (format version 2), so Bedrock players see the same
+ * custom items as Java players.
  *
- * <h2>Scope</h2>
- * This is the <strong>items-definition subset</strong>: it handles 1.21.4+ item
- * definitions ({@code assets/<ns>/items/<id>.json}) whose model is a
- * {@code minecraft:range_dispatch} on {@code minecraft:custom_model_data}, mapping each
- * threshold to the {@code layer0} texture of a {@code minecraft:model} entry. That covers
- * flat (2D) custom item icons — the common case. <strong>3D block/geometry models and
- * non-CMD selectors are not converted</strong>; they are recorded as warnings.
+ * <h2>What is converted</h2>
+ * <ul>
+ *   <li><strong>1.21.4+ item definitions</strong> ({@code assets/<ns>/items/<id>.json}):
+ *       the model tree is flattened by {@link ItemModelWalker} into Geyser v2 definitions
+ *       with {@code range_dispatch}, {@code match} ({@code select}) and {@code condition}
+ *       predicates. A {@code minecraft} definition belongs to that vanilla item; one in
+ *       another namespace is an {@code item_model} and is mapped under the Java items in
+ *       {@link BedrockConverterOptions#baseItemsFor(String)}.</li>
+ *   <li><strong>Legacy {@code overrides}</strong> in {@code assets/minecraft/models/item/<id>.json}
+ *       on {@code custom_model_data} (with {@code damage}/{@code damaged}), when the pack
+ *       has no item definition for that item.</li>
+ *   <li>Models are resolved along their {@code parent} chain ({@link JavaModels}); the
+ *       icon is the {@code layer0} texture.</li>
+ * </ul>
+ * Everything skipped is recorded as a warning.
  *
  * <p>Pure file/JSON logic — no Bukkit/Geyser API — so it is unit-testable. The plugin
  * layer handles config, deploying outputs into Geyser's folders, and firing events.</p>
  */
 public final class BedrockConverter {
+
+    /** Namespace of the generated Bedrock item identifiers. */
+    static final String BEDROCK_NAMESPACE = "packmerger";
 
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
@@ -60,80 +72,208 @@ public final class BedrockConverter {
      */
     public BedrockConversionResult convert(Path mergedPackZip, Path outputDir) throws IOException {
         Map<String, byte[]> entries = readZip(mergedPackZip);
-        List<String> warnings = new ArrayList<>();
+        Run run = new Run(entries);
 
-        Map<String, byte[]> bedrockTextures = new LinkedHashMap<>(); // bedrock path -> bytes
-        JsonObject textureData = new JsonObject();                   // item_texture.json texture_data
-        Map<String, JsonArray> mappingsByItem = new LinkedHashMap<>(); // base item -> geyser entries
-        JavaModels models = new JavaModels(entries, warnings);
-        KeyAllocator textureKeys = new KeyAllocator();
-        KeyAllocator itemNames = new KeyAllocator();
-        int items = 0;
-
+        Set<String> itemDefinitions = new HashSet<>();
         for (Map.Entry<String, byte[]> e : entries.entrySet()) {
             String[] nsId = parseItemDefPath(e.getKey());
             if (nsId == null) continue;
-            String baseItem = nsId[0] + ":" + nsId[1];
-
-            JsonObject root;
-            try {
-                root = JsonParser.parseString(new String(e.getValue(), StandardCharsets.UTF_8)).getAsJsonObject();
-            } catch (RuntimeException ex) {
-                warnings.add("unparseable item definition: " + e.getKey());
-                continue;
-            }
-            JsonElement modelEl = root.get("model");
-            if (modelEl == null || !modelEl.isJsonObject()) continue;
-
-            Map<Integer, String> cmdModels = extractCmdModels(modelEl.getAsJsonObject(), warnings, e.getKey());
-            for (Map.Entry<Integer, String> cm : cmdModels.entrySet()) {
-                int cmd = cm.getKey();
-                String texRef = resolveLayer0(cm.getValue(), models, warnings);
-                if (texRef == null) continue;
-
-                String texPath = "assets/" + namespaceOf(texRef) + "/textures/" + pathOf(texRef) + ".png";
-                byte[] texBytes = entries.get(texPath);
-                if (texBytes == null) {
-                    warnings.add("texture not found: " + texPath + " (cmd " + cmd + " of " + baseItem + ")");
-                    continue;
-                }
-
-                // Distinct textures must never share a key: a collision used to drop the second texture.
-                String key = textureKeys.allocate(texPath, texRef);
-                String bedrockTexPath = "textures/items/" + key + ".png";
-                if (!bedrockTextures.containsKey(bedrockTexPath)) {
-                    bedrockTextures.put(bedrockTexPath, texBytes);
-                    JsonObject td = new JsonObject();
-                    td.addProperty("textures", "textures/items/" + key);
-                    textureData.add(key, td);
-                }
-
-                JsonObject entry = new JsonObject();
-                entry.addProperty("name", itemNames.allocate(baseItem + "#" + cmd, nsId[0] + "_" + nsId[1] + "_cmd" + cmd));
-                entry.addProperty("custom_model_data", cmd);
-                entry.addProperty("icon", key);
-                entry.addProperty("allow_offhand", true);
-                mappingsByItem.computeIfAbsent(baseItem, k -> new JsonArray()).add(entry);
-                items++;
-            }
+            itemDefinitions.add(nsId[0] + ":" + nsId[1]);
+            run.itemDefinition(nsId[0], nsId[1], e.getKey(), e.getValue());
+        }
+        for (Map.Entry<String, byte[]> e : entries.entrySet()) {
+            String id = parseLegacyItemModelPath(e.getKey());
+            if (id == null || itemDefinitions.contains("minecraft:" + id)) continue;
+            run.legacyOverrides(id, e.getKey(), e.getValue());
         }
 
-        if (items == 0) {
-            return new BedrockConversionResult(null, null, 0, 0, warnings, null);
+        if (run.items == 0) {
+            return new BedrockConversionResult(null, null, 0, 0, run.warnings, null);
         }
 
         Files.createDirectories(outputDir);
         String base = sanitizeFile(options.packName());
         Path mcpack = outputDir.resolve(base + ".mcpack");
-        byte[] itemTextureJson = itemTextureJson(textureData);
-        byte[] mappingsJson = mappingsJson(mappingsByItem);
-        int[] version = contentVersion(itemTextureJson, bedrockTextures, entries.get("pack.png"), mappingsJson);
-        writeMcpack(mcpack, itemTextureJson, bedrockTextures, entries.get("pack.png"), version);
+        byte[] itemTextureJson = itemTextureJson(run.textureData);
+        byte[] mappingsJson = mappingsJson(run.mappingsByItem);
+        int[] version = contentVersion(itemTextureJson, run.packFiles, entries.get("pack.png"), mappingsJson);
+        writeMcpack(mcpack, itemTextureJson, run.packFiles, entries.get("pack.png"), version);
         Path mappings = outputDir.resolve(base + ".geyser.json");
         Files.write(mappings, mappingsJson);
 
-        return new BedrockConversionResult(mcpack, mappings, items, bedrockTextures.size(), warnings,
+        return new BedrockConversionResult(mcpack, mappings, run.items, run.textures, run.warnings,
                 version[0] + "." + version[1] + "." + version[2]);
+    }
+
+    /** State of one conversion. */
+    private final class Run {
+        final Map<String, byte[]> entries;
+        final List<String> warnings = new ArrayList<>();
+        final JavaModels models;
+        final Map<String, byte[]> packFiles = new LinkedHashMap<>();   // bedrock path -> bytes
+        final JsonObject textureData = new JsonObject();               // item_texture.json texture_data
+        final Map<String, JsonArray> mappingsByItem = new LinkedHashMap<>(); // java item -> definitions
+        final KeyAllocator textureKeys = new KeyAllocator();
+        final KeyAllocator identifiers = new KeyAllocator();
+        final Set<String> emitted = new HashSet<>();
+        int items;
+        int textures;
+
+        Run(Map<String, byte[]> entries) {
+            this.entries = entries;
+            this.models = new JavaModels(entries, warnings);
+        }
+
+        void itemDefinition(String ns, String id, String path, byte[] bytes) {
+            JsonObject root;
+            try {
+                root = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+            } catch (RuntimeException ex) {
+                warnings.add("unparseable item definition: " + path);
+                return;
+            }
+            JsonElement modelEl = root.get("model");
+            if (modelEl == null || !modelEl.isJsonObject()) return;
+
+            String modelId = ns + ":" + id;
+            boolean vanillaItem = "minecraft".equals(ns) && !id.contains("/");
+            // A minecraft definition is that item's own model; any other namespace is an
+            // item_model component value, which can sit on any Java item.
+            List<String> baseItems = vanillaItem ? List.of(modelId) : options.baseItemsFor(modelId);
+            if (baseItems.isEmpty()) {
+                warnings.add("skipped " + path + ": item model " + modelId + " has no Java base item configured");
+                return;
+            }
+            for (ItemModelWalker.Leaf leaf : ItemModelWalker.walk(modelEl.getAsJsonObject(), path, warnings)) {
+                if (vanillaItem && leaf.predicates().isEmpty()) {
+                    // The item's default look (or a retexture of every such item): not a custom item.
+                    if (!"minecraft".equals(namespaceOf(JavaModels.normalize(leaf.modelRef())))) {
+                        warnings.add("skipped " + path + ": a model for every " + modelId
+                                + " is a retexture, not a custom item");
+                    }
+                    continue;
+                }
+                define(baseItems, modelId, leaf.predicates(), leaf.modelRef(), ns + "_" + id, leaf.nameHint());
+            }
+        }
+
+        void legacyOverrides(String id, String path, byte[] bytes) {
+            JsonObject root;
+            try {
+                root = JsonParser.parseString(new String(bytes, StandardCharsets.UTF_8)).getAsJsonObject();
+            } catch (RuntimeException ex) {
+                return; // reported by validation; vanilla-looking files are not our concern here
+            }
+            JsonElement overrides = root.get("overrides");
+            if (overrides == null || !overrides.isJsonArray()) return;
+            String modelId = "minecraft:" + id;
+            for (JsonElement el : overrides.getAsJsonArray()) {
+                if (!el.isJsonObject()) continue;
+                JsonObject override = el.getAsJsonObject();
+                JsonElement predEl = override.get("predicate");
+                String ref = asString(override.get("model"));
+                if (predEl == null || !predEl.isJsonObject() || ref == null) continue;
+                List<JsonObject> preds = legacyPredicates(predEl.getAsJsonObject(), path);
+                if (preds == null) continue;
+                String hint = "cmd" + number(predEl.getAsJsonObject().get("custom_model_data"));
+                define(List.of(modelId), modelId, preds, ref, "minecraft_" + id, hint);
+            }
+        }
+
+        /** Legacy override predicates as Geyser v2 predicates, or {@code null} if not convertible. */
+        private List<JsonObject> legacyPredicates(JsonObject predicate, String path) {
+            JsonElement cmd = predicate.get("custom_model_data");
+            if (cmd == null || !cmd.isJsonPrimitive() || !cmd.getAsJsonPrimitive().isNumber()) {
+                return null; // vanilla-style override (pulling, cast, ...): not a custom item
+            }
+            List<JsonObject> preds = new ArrayList<>();
+            JsonObject p = new JsonObject();
+            p.addProperty("type", "range_dispatch");
+            p.addProperty("property", "custom_model_data");
+            p.add("threshold", cmd);
+            p.addProperty("index", 0);
+            preds.add(p);
+            for (Map.Entry<String, JsonElement> e : predicate.entrySet()) {
+                switch (e.getKey()) {
+                    case "custom_model_data" -> { }
+                    case "damage" -> {
+                        JsonObject d = new JsonObject();
+                        d.addProperty("type", "range_dispatch");
+                        d.addProperty("property", "damage");
+                        d.add("threshold", e.getValue());
+                        d.addProperty("normalize", true);
+                        preds.add(d);
+                    }
+                    case "damaged" -> {
+                        JsonObject d = new JsonObject();
+                        d.addProperty("type", "condition");
+                        d.addProperty("property", "damaged");
+                        d.addProperty("expected", e.getValue().getAsDouble() >= 1);
+                        preds.add(d);
+                    }
+                    default -> {
+                        warnings.add("skipped an override in " + path + ": predicate '" + e.getKey()
+                                + "' has no Geyser equivalent");
+                        return null;
+                    }
+                }
+            }
+            return preds;
+        }
+
+        private void define(List<String> baseItems, String modelId, List<JsonObject> predicates, String modelRef,
+                            String name, String hint) {
+            String source = modelId + "|" + predicates;
+            if (!emitted.add(source)) return;
+
+            JavaModels.Resolved model = models.resolve(modelRef);
+            String texRef = layer0(model, warnings);
+            if (texRef == null) return;
+            String texPath = "assets/" + namespaceOf(texRef) + "/textures/" + pathOf(texRef) + ".png";
+            byte[] texBytes = entries.get(texPath);
+            if (texBytes == null) {
+                warnings.add("texture not found: " + texPath + " (model " + modelRef + " of " + modelId + ")");
+                return;
+            }
+            String icon = texture(texPath, texRef, texBytes);
+
+            String desired = hint.isEmpty() ? name : name + "_" + hint;
+            for (String baseItem : baseItems) {
+                String key = baseItems.size() == 1 ? identifiers.allocate(source, desired)
+                        : identifiers.allocate(source + "|" + baseItem, desired + "_" + pathOf(baseItem));
+                JsonObject def = new JsonObject();
+                def.addProperty("type", "definition");
+                def.addProperty("model", modelId);
+                def.addProperty("bedrock_identifier", BEDROCK_NAMESPACE + ":" + key);
+                JsonObject bedrockOptions = new JsonObject();
+                bedrockOptions.addProperty("icon", icon);
+                bedrockOptions.addProperty("allow_offhand", true);
+                if (model.handheld()) bedrockOptions.addProperty("display_handheld", true);
+                def.add("bedrock_options", bedrockOptions);
+                if (!predicates.isEmpty()) {
+                    JsonArray arr = new JsonArray();
+                    predicates.forEach(arr::add);
+                    def.add("predicate", arr);
+                }
+                mappingsByItem.computeIfAbsent(baseItem, k -> new JsonArray()).add(def);
+                items++;
+            }
+        }
+
+        /** Adds a texture to the pack (once) and returns its {@code item_texture.json} key. */
+        private String texture(String texPath, String texRef, byte[] bytes) {
+            // Distinct textures must never share a key: a collision used to drop the second texture.
+            String key = textureKeys.allocate(texPath, texRef);
+            String bedrockPath = "textures/items/" + key + ".png";
+            if (!packFiles.containsKey(bedrockPath)) {
+                packFiles.put(bedrockPath, bytes);
+                JsonObject td = new JsonObject();
+                td.addProperty("textures", "textures/items/" + key);
+                textureData.add(key, td);
+                textures++;
+            }
+            return key;
+        }
     }
 
     // ------------------------------------------------------------------ parsing
@@ -141,61 +281,26 @@ public final class BedrockConverter {
     /** @return {@code [namespace, id]} for an {@code assets/<ns>/items/<id>.json}, else {@code null} */
     static String[] parseItemDefPath(String path) {
         String[] p = path.split("/");
-        if (p.length != 4) return null;
+        if (p.length < 4) return null;
         if (!p[0].equals("assets") || !p[2].equals("items")) return null;
-        if (!p[3].endsWith(".json")) return null;
-        return new String[]{p[1], p[3].substring(0, p[3].length() - ".json".length())};
+        if (!path.endsWith(".json")) return null;
+        String id = String.join("/", java.util.Arrays.copyOfRange(p, 3, p.length));
+        return new String[]{p[1], id.substring(0, id.length() - ".json".length())};
+    }
+
+    /** @return the item id for an {@code assets/minecraft/models/item/<id>.json}, else {@code null} */
+    static String parseLegacyItemModelPath(String path) {
+        String prefix = "assets/minecraft/models/item/";
+        if (!path.startsWith(prefix) || !path.endsWith(".json")) return null;
+        String id = path.substring(prefix.length(), path.length() - ".json".length());
+        return id.isEmpty() || id.contains("/") ? null : id;
     }
 
     /**
-     * Pulls {@code custom_model_data -> model reference} from a 1.21.4+ item-definition
-     * model node. Only {@code range_dispatch} on {@code custom_model_data} with plain
-     * {@code minecraft:model} entries is supported; anything else is warned and skipped.
+     * The icon texture of a resolved model: its {@code layer0}, or for a model without one
+     * and without elements its first texture (best-effort).
      */
-    static Map<Integer, String> extractCmdModels(JsonObject model, List<String> warnings, String path) {
-        Map<Integer, String> out = new LinkedHashMap<>();
-        String type = stripNs(asString(model.get("type")));
-        if (!"range_dispatch".equals(type)) {
-            warnings.add("skipped " + path + ": model selector '" + type + "' not supported (subset handles range_dispatch only)");
-            return out;
-        }
-        if (!"custom_model_data".equals(stripNs(asString(model.get("property"))))) {
-            warnings.add("skipped " + path + ": range_dispatch on non-custom_model_data property");
-            return out;
-        }
-        JsonElement entriesEl = model.get("entries");
-        if (entriesEl == null || !entriesEl.isJsonArray()) return out;
-        for (JsonElement el : entriesEl.getAsJsonArray()) {
-            if (!el.isJsonObject()) continue;
-            JsonObject entry = el.getAsJsonObject();
-            JsonElement threshold = entry.get("threshold");
-            JsonElement inner = entry.get("model");
-            if (threshold == null || inner == null || !inner.isJsonObject()) continue;
-            String ref = extractModelRef(inner.getAsJsonObject());
-            if (ref == null) {
-                warnings.add("skipped a cmd entry in " + path + ": composite/non-model selector");
-                continue;
-            }
-            try {
-                out.put(threshold.getAsInt(), ref);
-            } catch (RuntimeException ignored) {
-                // non-integer threshold — skip
-            }
-        }
-        return out;
-    }
-
-    private static String extractModelRef(JsonObject modelNode) {
-        if (!"model".equals(stripNs(asString(modelNode.get("type"))))) return null;
-        return asString(modelNode.get("model"));
-    }
-
-    /**
-     * Resolves a model reference, following its parents, to its {@code layer0} texture, or
-     * for a model without one and without elements its first texture (best-effort).
-     */
-    static String resolveLayer0(String modelRef, JavaModels models, List<String> warnings) {
-        JavaModels.Resolved model = models.resolve(modelRef);
+    static String layer0(JavaModels.Resolved model, List<String> warnings) {
         if (model == null) return null;
         String layer0 = model.layer0();
         if (layer0 != null) return layer0;
@@ -287,7 +392,7 @@ public final class BedrockConverter {
 
     private static byte[] mappingsJson(Map<String, JsonArray> mappingsByItem) {
         JsonObject root = new JsonObject();
-        root.addProperty("format_version", "1");
+        root.addProperty("format_version", 2);
         JsonObject items = new JsonObject();
         mappingsByItem.forEach(items::add);
         root.add("items", items);
@@ -330,12 +435,17 @@ public final class BedrockConverter {
         return out;
     }
 
+    private static String number(JsonElement n) {
+        double d = n.getAsDouble();
+        return d == Math.rint(d) ? Long.toString((long) d) : Double.toString(d);
+    }
+
     private static String asString(JsonElement el) {
         return el != null && el.isJsonPrimitive() ? el.getAsString() : null;
     }
 
     /** Strips a {@code minecraft:} (or any) namespace prefix from a type/property id. */
-    private static String stripNs(String s) {
+    static String stripNs(String s) {
         if (s == null) return null;
         int i = s.indexOf(':');
         return i >= 0 ? s.substring(i + 1) : s;

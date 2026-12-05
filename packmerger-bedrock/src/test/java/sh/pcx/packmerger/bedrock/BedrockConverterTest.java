@@ -55,14 +55,22 @@ class BedrockConverterTest {
                 StandardCharsets.UTF_8)).getAsJsonObject();
         assertTrue(itemTexture.getAsJsonObject("texture_data").has("test_item_cool"));
 
-        // Geyser mappings must map minecraft:paper cmd 7 -> the icon key.
+        // Geyser v2 mappings: minecraft:paper, range_dispatch on custom_model_data >= 7 -> the icon key.
         JsonObject mappings = JsonParser.parseString(Files.readString(result.geyserMappingsFile()))
                 .getAsJsonObject();
+        assertEquals(2, mappings.get("format_version").getAsInt());
         var entries = mappings.getAsJsonObject("items").getAsJsonArray("minecraft:paper");
-        assertEquals(1, entries.size());
+        assertEquals(1, entries.size(), "the vanilla fallback is not a custom item");
         JsonObject e = entries.get(0).getAsJsonObject();
-        assertEquals(7, e.get("custom_model_data").getAsInt());
-        assertEquals("test_item_cool", e.get("icon").getAsString());
+        assertEquals("definition", e.get("type").getAsString());
+        assertEquals("minecraft:paper", e.get("model").getAsString());
+        assertEquals("packmerger:minecraft_paper_cmd7", e.get("bedrock_identifier").getAsString());
+        JsonObject predicate = e.getAsJsonArray("predicate").get(0).getAsJsonObject();
+        assertEquals("range_dispatch", predicate.get("type").getAsString());
+        assertEquals("custom_model_data", predicate.get("property").getAsString());
+        assertEquals(7, predicate.get("threshold").getAsInt());
+        assertEquals(0, predicate.get("index").getAsInt());
+        assertEquals("test_item_cool", e.getAsJsonObject("bedrock_options").get("icon").getAsString());
     }
 
     @Test
