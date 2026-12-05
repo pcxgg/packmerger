@@ -1,9 +1,11 @@
 import { expect, sleep, test } from '@plugwright/runner';
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import {
-  PACK_URL, PLUGIN_DIR, RUN_DIR, answerResourcePack, consoleCommand, downloadPack, nextResourcePackOffer,
-  offeredWithin, packUuidForServer, serverLogMark,
+  PACK_URL, PLUGIN_DIR, RUN_DIR, answerResourcePack, consoleCommand, downloadPack, entryJson,
+  nextResourcePackOffer, offeredWithin, packUuidForServer, serverLogMark,
 } from './support/pack.js';
 
 // Fixture: distribution.retry.max-attempts 3, retry.delay-ticks 40 (2 s), join-delay-ticks 60.
@@ -155,3 +157,67 @@ test('with required + enforce-required, declining the pack kicks the player', as
     `Kicking ${player.username}: declined the required resource pack (distribution.enforce-required)`);
   expect(await kicked).toContain('This server requires its resource pack');
 });
+
+test('/pm reload runs off the main thread: commands answer during a slow remote fetch, a second reload is refused',
+  async ({ server, cleanup }) => {
+    // A remote pack origin that holds every request until released, then answers 503
+    // (nothing is merged from it, so the pack content does not change).
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => { release = resolve; });
+    let requests = 0;
+    const origin = createServer((_req, res) => {
+      requests++;
+      gate.then(() => { res.statusCode = 503; res.end(); });
+    });
+    await new Promise<void>((resolve) => origin.listen(0, '127.0.0.1', resolve));
+    const port = (origin.address() as AddressInfo).port;
+
+    const original = readFileSync(CONFIG, 'utf8');
+    cleanup(async () => {
+      release();
+      origin.close();
+      writeFileSync(CONFIG, original);
+      const mark = serverLogMark(server);
+      await consoleCommand(server, 'pm reload');
+      await expect(server).toHaveReceivedMessage('Pack uploaded successfully', { since: mark, timeout: 20_000 });
+    });
+    const slow = original.replace(/^remote-packs: \{\}$/m,
+      `remote-packs:\n  slow-origin:\n    url: "http://127.0.0.1:${port}/pack.zip"\n    refresh: "on-reload"\n    allow-http: true`);
+    expect(slow).not.toBe(original);
+    writeFileSync(CONFIG, slow);
+
+    const mark = serverLogMark(server);
+    expect(await consoleCommand(server, 'pm reload')).toContain('Reloading PackMerger...');
+    // The reload is now blocked on the origin...
+    await expect.poll(() => requests, { timeout: 15_000 }).toBeGreaterThan(0);
+    // ...but the main thread is free: commands still answer, and a second reload is refused.
+    expect(await consoleCommand(server, 'pm status')).toContain('SHA1:');
+    expect(await consoleCommand(server, 'pm reload')).toContain('A reload is already in progress.');
+
+    release();
+    await expect(server).toHaveReceivedMessage('[remote] slow-origin: HTTP 503', { since: mark, timeout: 15_000 });
+    await expect(server).toHaveReceivedMessage('Pack uploaded successfully', { since: mark, timeout: 20_000 });
+  });
+
+test('pack-format-check "warn" ships a pack whose format is far off instead of rolling back',
+  async ({ server, cleanup }) => {
+    // Fixture: validation.pack-format-check "warn", rollback-on-errors true.
+    const custom = `${PLUGIN_DIR}packs/pack.mcmeta`;
+    const originalSha = (await downloadPack()).sha1;
+    cleanup(async () => {
+      rmSync(custom, { force: true });
+      await expect.poll(async () => (await downloadPack()).sha1, { timeout: 20_000 }).toBe(originalSha);
+    });
+    const mark = serverLogMark(server);
+    // A custom pack.mcmeta declaring format 15 (1.20.1) on a 26.x server: a major drift.
+    writeFileSync(custom, JSON.stringify({ pack: { pack_format: 15, description: 'stale format' } }));
+
+    await expect.poll(async () => {
+      const pack = await downloadPack();
+      return pack.status === 200 ? entryJson(pack, 'pack.mcmeta').pack?.pack_format : undefined;
+    }, { timeout: 20_000 }).toBe(15);
+    await expect(server).toHaveReceivedMessage(/Validation: WARNING: pack format 15 in pack\.mcmeta doesn't match server/,
+      { since: mark });
+    await expect(server).not.toHaveReceivedMessage('Rolling back', { since: mark });
+    await expect(server).not.toHaveReceivedMessage(/Validation: ERROR: pack format/, { since: mark });
+  });
