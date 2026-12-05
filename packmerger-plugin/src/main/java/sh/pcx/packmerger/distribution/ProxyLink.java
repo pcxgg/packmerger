@@ -98,7 +98,7 @@ public final class ProxyLink implements PluginMessageListener, Listener {
         if (!relay.publish(pack.url() + "|" + pack.sha1Hex(), pack.url(), payload)) return;
 
         // Pick a carrier on the global region; the send itself runs on the player's region.
-        Bukkit.getGlobalRegionScheduler().run(plugin.getLoader(), task -> {
+        plugin.scheduler().runGlobal(() -> {
             var players = Bukkit.getOnlinePlayers();
             if (players.isEmpty()) {
                 logger.info("[proxy] no players online; the pack update will be relayed to the proxy "
@@ -119,7 +119,7 @@ public final class ProxyLink implements PluginMessageListener, Listener {
     public void onJoin(PlayerJoinEvent event) {
         if (relay.pending() == null || !plugin.getConfigManager().isProxyNotify()) return;
         Player player = event.getPlayer();
-        player.getScheduler().runDelayed(plugin.getLoader(), task -> {
+        plugin.scheduler().runForPlayerLater(player, () -> {
             if (relay.pending() == null || !player.isOnline()) return;
             if (player.getListeningPluginChannels().contains(PackMessaging.CHANNEL)) {
                 relayThrough(player, "joined");
@@ -135,15 +135,15 @@ public final class ProxyLink implements PluginMessageListener, Listener {
         if (!PackMessaging.CHANNEL.equals(event.getChannel())) return;
         if (relay.pending() == null || !plugin.getConfigManager().isProxyNotify()) return;
         Player player = event.getPlayer();
-        player.getScheduler().run(plugin.getLoader(), task -> relayThrough(player, "registered the channel"), null);
+        plugin.scheduler().runForPlayer(player, () -> relayThrough(player, "registered the channel"));
     }
 
     /** Runs on the player's region thread (or schedules itself there). */
     private void relayThrough(Player player, String trigger) {
         ProxyRelayState.Pending pending = relay.pending();
         if (pending == null || !player.isOnline()) return;
-        if (!Bukkit.isOwnedByCurrentRegion(player)) {
-            player.getScheduler().run(plugin.getLoader(), task -> relayThrough(player, trigger), null);
+        if (!plugin.scheduler().isOwnedByCurrentThread(player)) {
+            plugin.scheduler().runForPlayer(player, () -> relayThrough(player, trigger));
             return;
         }
         player.sendPluginMessage(plugin.getLoader(), PackMessaging.CHANNEL, pending.payload());

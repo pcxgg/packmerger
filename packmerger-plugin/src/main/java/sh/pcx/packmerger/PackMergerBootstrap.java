@@ -1,6 +1,5 @@
 package sh.pcx.packmerger;
 
-import io.papermc.paper.plugin.lifecycle.event.LifecycleEventManager;
 import org.bukkit.Bukkit;
 import org.bukkit.Server;
 import org.bukkit.configuration.file.FileConfiguration;
@@ -46,6 +45,9 @@ import sh.pcx.packmerger.upload.S3UploadProvider;
 import sh.pcx.packmerger.upload.SelfHostProvider;
 import sh.pcx.packmerger.upload.UploadChain;
 import sh.pcx.packmerger.upload.UploadProvider;
+import sh.pcx.packmerger.platform.Platform;
+import sh.pcx.packmerger.platform.Platforms;
+import sh.pcx.packmerger.platform.Scheduler;
 
 import java.io.File;
 import java.io.IOException;
@@ -95,6 +97,9 @@ public class PackMergerBootstrap implements PackMergerApi {
      * loader's isolated classloader.
      */
     private JavaPlugin loader;
+
+    /** Paper/Folia or Spigot specifics (text, packs, commands, scheduling); set on enable. */
+    private Platform platform;
 
     /** Manages loading and access to all plugin configuration values. */
     private ConfigManager configManager;
@@ -216,6 +221,7 @@ public class PackMergerBootstrap implements PackMergerApi {
 
     public void onEnable(JavaPlugin loader) {
         this.loader = loader;
+        platform = Platforms.create(loader);
         // Initialize config first — all other components depend on it
         configManager = new ConfigManager(this);
         configManager.load();
@@ -239,8 +245,8 @@ public class PackMergerBootstrap implements PackMergerApi {
         // than the registry knows disables the pack_format drift check, which is
         // logged once as a warning rather than left silent.
         logger.debug(sh.pcx.packmerger.merge.PackFormatRegistry.describe()
-                + "; server reports Minecraft " + Bukkit.getMinecraftVersion());
-        String formatNotice = sh.pcx.packmerger.merge.PackFormatRegistry.noticeOnce(Bukkit.getMinecraftVersion());
+                + "; server reports Minecraft " + platform.minecraftVersion() + " (" + platform.name() + ")");
+        String formatNotice = sh.pcx.packmerger.merge.PackFormatRegistry.noticeOnce(platform.minecraftVersion());
         if (formatNotice != null) logger.warning(formatNotice);
         distributor = new PackDistributor(this);
         remotePackManager = new RemotePackManager(this);
@@ -256,7 +262,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         if (configManager.isUpdateCheckEnabled()) {
             CompletableFuture.runAsync(() ->
                     updateChecker.checkNow(configManager.getUpdateCheckUrl(),
-                            loader.getPluginMeta().getVersion()));
+                            platform.pluginVersion()));
         }
 
         // Fetch on-startup remote packs before the first merge so they're
@@ -281,8 +287,8 @@ public class PackMergerBootstrap implements PackMergerApi {
         // so a first merge that fails validation really leaves the previous pack live).
         republishExistingAsync("startup");
 
-        // Register Brigadier commands via Paper's lifecycle API
-        new PackMergerCommand(this);
+        // Register the command tree (Brigadier on Paper, a Bukkit command on Spigot)
+        platform.registerCommands(new PackMergerCommand(this).spec());
 
         // Register event listeners for player join and resource pack status tracking
         Bukkit.getPluginManager().registerEvents(new PlayerJoinListener(this), loader);
@@ -323,21 +329,18 @@ public class PackMergerBootstrap implements PackMergerApi {
                 if (delaySec <= 0) {
                     mergeAndUpload(null);
                 } else {
-                    Bukkit.getAsyncScheduler().runDelayed(loader,
-                            t -> mergeAndUpload(null), delaySec, TimeUnit.SECONDS);
+                    platform.scheduler().runAsyncLater(() -> mergeAndUpload(null), delaySec, TimeUnit.SECONDS);
                 }
             });
         }
 
         // Check whether ItemsAdder/Oraxen/Nexo host their own pack, once every plugin
         // has enabled (the first tick runs after startup) and off the main thread.
-        Bukkit.getGlobalRegionScheduler().run(loader, t ->
-                Bukkit.getAsyncScheduler().runNow(loader, a -> competingHostManager.scan()));
+        platform.scheduler().runGlobal(() -> platform.scheduler().runAsync(competingHostManager::scan));
 
         // Re-sign a published presigned S3 URL before it expires (private buckets).
         // Cheap when nothing is due: no network unless half the URL's lifetime passed.
-        Bukkit.getAsyncScheduler().runAtFixedRate(loader, t -> refreshPresignedUrl(),
-                1, 1, TimeUnit.MINUTES);
+        platform.scheduler().runAsyncAtFixedRate(this::refreshPresignedUrl, 1, 1, TimeUnit.MINUTES);
 
         // Start watching for file changes in the packs folder (hot-reload)
         startFileWatcher();
@@ -361,13 +364,14 @@ public class PackMergerBootstrap implements PackMergerApi {
         }
         stopFallbackProviders();
 
-        // Cancel any outstanding async tasks (the global-region and entity
-        // schedulers auto-cancel on plugin disable, so they don't need
-        // explicit cleanup). BukkitScheduler.cancelTasks is deliberately
-        // avoided here — it throws UnsupportedOperationException on Folia.
-        Bukkit.getAsyncScheduler().cancelTasks(loader);
+        // Cancel outstanding tasks (on Folia only the async ones need it: the global-region
+        // and entity schedulers cancel a disabled plugin's tasks themselves).
+        if (platform != null) {
+            platform.scheduler().cancelAll();
+        }
 
-        logger.info("PackMerger disabled!");
+        if (logger != null) logger.info("PackMerger disabled!");
+        if (platform != null) platform.shutdown();
     }
 
     /**
@@ -551,7 +555,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         // Atomically claim the merge lock — prevents concurrent merges from file watcher + commands
         if (!merging.compareAndSet(false, true)) {
             if (sender != null) {
-                sender.sendMessage(messageManager.getMessage("merge.already-running"));
+                send(sender, messageManager.getMessage("merge.already-running"));
             }
             // The running merge covers the startup merge too; make sure API requests are honoured again
             // and re-run once it ends (picks up anything registered meanwhile).
@@ -560,7 +564,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         }
 
         if (sender != null) {
-            sender.sendMessage(messageManager.getMessage("merge.starting"));
+            send(sender, messageManager.getMessage("merge.starting"));
         }
 
         mergeState.mergeStarted();
@@ -601,7 +605,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                 File mergedTemp = mergeEngine.merge(tempOutputFile);
                 if (mergedTemp == null) {
                     if (sender != null) {
-                        sender.sendMessage(messageManager.getMessage("merge.failed-no-packs"));
+                        send(sender, messageManager.getMessage("merge.failed-no-packs"));
                     }
                     return;
                 }
@@ -612,7 +616,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                 // whole (the console has the reason); make sure the operator notices.
                 List<String> rejectedPacks = mergeEngine.getLastRejectedPacks();
                 if (!rejectedPacks.isEmpty() && sender != null) {
-                    sender.sendMessage(messageManager.getMessage("merge.packs-rejected",
+                    send(sender, messageManager.getMessage("merge.packs-rejected",
                             "count", String.valueOf(rejectedPacks.size()),
                             "packs", String.join(", ", rejectedPacks)));
                 }
@@ -644,7 +648,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                     restoreProvenanceFrom(finalOutputFile);
                     Bukkit.getPluginManager().callEvent(new PackValidationFailedEvent(validationResult, true));
                     if (sender != null) {
-                        sender.sendMessage(messageManager.getMessage("merge.failed",
+                        send(sender, messageManager.getMessage("merge.failed",
                                 "error", "validation failed; previous pack preserved"));
                     }
                     return;
@@ -668,7 +672,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                     safeDelete(tempOutputFile);
                     safeDelete(PackMergeEngine.provenanceSidecar(tempOutputFile));
                     if (sender != null) {
-                        sender.sendMessage(messageManager.getMessage("merge.failed",
+                        send(sender, messageManager.getMessage("merge.failed",
                                         "error", ioe.getMessage()));
                     }
                     return;
@@ -701,7 +705,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                         PublishedPack record = publish(outputFile, hash, false);
                         lastUploadAttempt = new UploadAttempt(Instant.now(), true, record.url());
                         if (sender != null) {
-                            sender.sendMessage(messageManager.getMessage("merge.upload-complete",
+                            send(sender, messageManager.getMessage("merge.upload-complete",
                                             "url", record.url()));
                         }
                     } catch (Exception e) {
@@ -710,19 +714,19 @@ public class PackMergerBootstrap implements PackMergerApi {
                         lastUploadAttempt = new UploadAttempt(Instant.now(), false, String.valueOf(e.getMessage()));
                         Bukkit.getPluginManager().callEvent(new PackUploadFailedEvent(e));
                         if (sender != null) {
-                            sender.sendMessage(messageManager.getMessage("merge.upload-failed",
+                            send(sender, messageManager.getMessage("merge.upload-failed",
                                             "error", e.getMessage()));
                         }
                     }
                 } else {
                     if (sender != null) {
-                        sender.sendMessage(messageManager.getMessage("merge.complete-no-upload"));
+                        send(sender, messageManager.getMessage("merge.complete-no-upload"));
                     }
                 }
             } catch (Exception e) {
                 logger.error("Merge failed", e);
                 if (sender != null) {
-                    sender.sendMessage(messageManager.getMessage("merge.failed",
+                    send(sender, messageManager.getMessage("merge.failed",
                                     "error", e.getMessage()));
                 }
             } finally {
@@ -742,10 +746,10 @@ public class PackMergerBootstrap implements PackMergerApi {
      * runs is honoured once it finishes; requests before the startup merge are left to it.
      */
     public void requestMerge(String reason) {
-        if (mergeState.isStartupPending() || Bukkit.isStopping() || !loader.isEnabled()) return;
+        if (mergeState.isStartupPending() || platform.isStopping() || !loader.isEnabled()) return;
         if (!mergeScheduled.compareAndSet(false, true)) return;
         logger.debug("Merge requested: " + reason);
-        Bukkit.getAsyncScheduler().runDelayed(loader, t -> {
+        platform.scheduler().runAsyncLater(() -> {
             mergeScheduled.set(false);
             // If a merge holds the lock, mergeAndUpload() records the request as deferred.
             mergeAndUpload(null);
@@ -934,15 +938,14 @@ public class PackMergerBootstrap implements PackMergerApi {
     public CompletableFuture<Boolean> reloadAsync(org.bukkit.command.CommandSender sender) {
         CompletableFuture<Void> reloaded;
         try {
-            reloaded = reloadGate.submit(task -> Bukkit.getAsyncScheduler().runNow(loader, t -> task.run()),
-                    this::reload);
+            reloaded = reloadGate.submit(task -> platform.scheduler().runAsync(task), this::reload);
         } catch (RuntimeException e) {
             logger.error("Could not start the reload: " + e.getMessage());
-            if (sender != null) sender.sendMessage(messageManager.getMessage("reload.failed", "error", e.getMessage()));
+            if (sender != null) send(sender, messageManager.getMessage("reload.failed", "error", e.getMessage()));
             return CompletableFuture.completedFuture(false);
         }
         if (reloaded == null) {
-            if (sender != null) sender.sendMessage(messageManager.getMessage("reload.already-running"));
+            if (sender != null) send(sender, messageManager.getMessage("reload.already-running"));
             return CompletableFuture.completedFuture(false);
         }
         return reloaded.handle((ok, error) -> {
@@ -951,11 +954,11 @@ public class PackMergerBootstrap implements PackMergerApi {
                         ? error.getCause() : error;
                 logger.error("Reload failed", cause);
                 if (sender != null) {
-                    sender.sendMessage(messageManager.getMessage("reload.failed", "error", String.valueOf(cause.getMessage())));
+                    send(sender, messageManager.getMessage("reload.failed", "error", String.valueOf(cause.getMessage())));
                 }
                 return false;
             }
-            if (sender != null) sender.sendMessage(messageManager.getMessage("reload.complete"));
+            if (sender != null) send(sender, messageManager.getMessage("reload.complete"));
             if (loader.isEnabled()) mergeAndUpload(sender);
             return true;
         });
@@ -1000,7 +1003,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         }
 
         if (competingHostManager != null) {
-            Bukkit.getAsyncScheduler().runNow(loader, a -> competingHostManager.scan());
+            platform.scheduler().runAsync(competingHostManager::scan);
         }
 
         if (remotePackManager != null && !configManager.getRemotePacks().isEmpty()) {
@@ -1301,7 +1304,16 @@ public class PackMergerBootstrap implements PackMergerApi {
 
     public Server getServer() { return loader.getServer(); }
 
-    public LifecycleEventManager<Plugin> getLifecycleManager() { return loader.getLifecycleManager(); }
+    /** @return the Paper/Folia or Spigot layer; {@code null} before enable */
+    public Platform getPlatform() { return platform; }
+
+    /** @return the platform scheduler (shorthand for {@code getPlatform().scheduler()}) */
+    public Scheduler scheduler() { return platform.scheduler(); }
+
+    /** Sends an Adventure message to a player or the console, from any thread. */
+    public void send(org.bukkit.command.CommandSender to, net.kyori.adventure.text.Component message) {
+        platform.sendMessage(to, message);
+    }
 
     public void saveResource(String resourcePath, boolean replace) { loader.saveResource(resourcePath, replace); }
 
@@ -1530,9 +1542,9 @@ public class PackMergerBootstrap implements PackMergerApi {
         net.kyori.adventure.text.Component text = net.kyori.adventure.text.Component.text(message,
                 net.kyori.adventure.text.format.NamedTextColor.RED);
         for (org.bukkit.entity.Player p : Bukkit.getOnlinePlayers()) {
-            p.getScheduler().run(loader, t -> {
-                if (p.hasPermission("packmerger.admin")) p.sendMessage(text);
-            }, null);
+            platform.scheduler().runForPlayer(p, () -> {
+                if (p.hasPermission("packmerger.admin")) platform.sendMessage(p, text);
+            });
         }
     }
 

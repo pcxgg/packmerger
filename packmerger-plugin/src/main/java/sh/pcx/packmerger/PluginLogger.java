@@ -86,7 +86,12 @@ public class PluginLogger {
     private void log(String tag, String message) {
         Component component = MINI_MESSAGE.deserialize(
                 "<white>[PackMerger]</white> " + tag).append(Component.text(" " + message));
-        Bukkit.getConsoleSender().sendMessage(component);
+        // Before enable finishes (or after disable) there may be no platform layer yet.
+        if (plugin.getPlatform() != null) {
+            plugin.getPlatform().sendMessage(Bukkit.getConsoleSender(), component);
+        } else {
+            plugin.getLogger().info(message);
+        }
     }
 
     /** General operational messages. */

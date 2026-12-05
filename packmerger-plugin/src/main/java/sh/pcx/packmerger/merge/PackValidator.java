@@ -103,7 +103,7 @@ public class PackValidator {
 
             @Override
             public String minecraftVersion() {
-                return getMinecraftVersion();
+                return plugin.getPlatform().minecraftVersion();
             }
         }, consoleLog(plugin.getPluginLogger()));
     }
@@ -502,23 +502,6 @@ public class PackValidator {
             }
         }
         return null;
-    }
-
-    /**
-     * @return the running Minecraft version string (e.g. {@code "1.21.4"}),
-     *         preferring Paper's {@code Bukkit.getMinecraftVersion()} and
-     *         falling back to parsing {@code Bukkit.getBukkitVersion()} if
-     *         the preferred method isn't available
-     */
-    static String getMinecraftVersion() {
-        try {
-            return Bukkit.getMinecraftVersion();
-        } catch (NoSuchMethodError | NoClassDefFoundError e) {
-            // Fallback for non-Paper servers — parse "1.21.4-R0.1-SNAPSHOT"
-            String bukkit = Bukkit.getBukkitVersion();
-            int dash = bukkit.indexOf('-');
-            return dash > 0 ? bukkit.substring(0, dash) : bukkit;
-        }
     }
 
     /**

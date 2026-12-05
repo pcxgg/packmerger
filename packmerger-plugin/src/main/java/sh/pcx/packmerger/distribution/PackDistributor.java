@@ -1,7 +1,5 @@
 package sh.pcx.packmerger.distribution;
 
-import net.kyori.adventure.resource.ResourcePackInfo;
-import net.kyori.adventure.resource.ResourcePackRequest;
 import net.kyori.adventure.text.Component;
 import net.kyori.adventure.text.minimessage.MiniMessage;
 import org.bukkit.Bukkit;
@@ -11,8 +9,9 @@ import sh.pcx.packmerger.PackMergerBootstrap;
 import sh.pcx.packmerger.PluginLogger;
 import sh.pcx.packmerger.api.events.PackSentToPlayerEvent;
 import sh.pcx.packmerger.config.ConfigManager;
+import sh.pcx.packmerger.platform.PackOffer;
+import sh.pcx.packmerger.platform.Platform;
 
-import java.net.URI;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -35,8 +34,10 @@ import java.util.UUID;
  *       required packs ({@link #handleStatus}).</li>
  * </ul>
  *
- * <p>Every Bukkit player call is made on that player's entity scheduler, so methods
- * here can be called from any thread (Folia-safe).</p>
+ * <p>Every Bukkit player call is made on that player's thread
+ * ({@link sh.pcx.packmerger.platform.Scheduler#runForPlayer}), so methods here can be
+ * called from any thread (Folia-safe). The offer itself goes through the
+ * {@link Platform} (Adventure on Paper, Bukkit's pack API on Spigot).</p>
  *
  * @see sh.pcx.packmerger.listeners.PlayerJoinListener
  */
@@ -102,34 +103,23 @@ public class PackDistributor {
             return;
         }
 
-        player.getScheduler().run(plugin.getLoader(), scheduled -> deliver(player, config, pack, forced), null);
+        plugin.scheduler().runForPlayer(player, () -> deliver(player, config, pack, forced));
     }
 
     /** Runs on the player's region thread. */
     private void deliver(Player player, ConfigManager config, PublishedPack pack, boolean forced) {
         try {
-            ResourcePackInfo packInfo = ResourcePackInfo.resourcePackInfo()
-                    .uri(URI.create(pack.url()))
-                    .hash(pack.sha1Hex())
-                    .id(pack.packId())
-                    .build();
-
-            ResourcePackRequest.Builder request = ResourcePackRequest.resourcePackRequest()
-                    .packs(packInfo)
-                    .replace(false)
-                    .required(config.isRequired());
-
             String promptMsg = config.getPromptMessage();
-            if (promptMsg != null && !promptMsg.isEmpty()) {
-                request.prompt(miniMessage.deserialize(promptMsg));
-            }
+            Component prompt = promptMsg != null && !promptMsg.isEmpty() ? miniMessage.deserialize(promptMsg) : null;
+            PackOffer offer = new PackOffer(pack.packId(), pack.url(), pack.sha1Hex(), config.isRequired(), prompt);
 
+            Platform platform = plugin.getPlatform();
             if (!config.isUseAddResourcePack()) {
                 // Replace mode: drop PackMerger's previous pack explicitly. Only our own
                 // UUID is removed, so packs from a proxy or other plugins stay applied.
-                player.removeResourcePacks(pack.packId());
+                platform.removeResourcePack(player, pack.packId());
             }
-            player.sendResourcePacks(request.build());
+            platform.sendResourcePack(player, offer);
             tracker.onSent(player.getUniqueId());
 
             logger.debug("Sent resource pack to " + player.getName() + " (URL: " + pack.url() + ")");
@@ -150,22 +140,15 @@ public class PackDistributor {
             logger.debug("Skipping the proxy's Java resource pack for Bedrock player " + player.getName());
             return;
         }
-        player.getScheduler().run(plugin.getLoader(), scheduled -> {
+        plugin.scheduler().runForPlayer(player, () -> {
             try {
-                ResourcePackInfo.Builder info = ResourcePackInfo.resourcePackInfo()
-                        .uri(URI.create(offer.pack().url()))
-                        .id(offer.packId());
-                if (offer.pack().hasHash()) info.hash(offer.pack().sha1Hex());
-                ResourcePackRequest.Builder request = ResourcePackRequest.resourcePackRequest()
-                        .packs(info.build())
-                        .replace(false)
-                        .required(offer.required());
-                if (!offer.prompt().isBlank()) request.prompt(Component.text(offer.prompt()));
-                player.sendResourcePacks(request.build());
+                plugin.getPlatform().sendResourcePack(player, new PackOffer(offer.packId(), offer.pack().url(),
+                        offer.pack().hasHash() ? offer.pack().sha1Hex() : null, offer.required(),
+                        offer.prompt().isBlank() ? null : Component.text(offer.prompt())));
             } catch (Exception e) {
                 logger.warning("Failed to send the proxy's resource pack to " + player.getName() + ": " + e.getMessage());
             }
-        }, null);
+        });
     }
 
     /** Sends the published pack to every online player. */
@@ -224,9 +207,9 @@ public class PackDistributor {
                     // player on their own region (Folia).
                     for (Player player : Bukkit.getOnlinePlayers()) {
                         if (alreadySent.contains(player.getUniqueId())) continue;
-                        player.getScheduler().run(plugin.getLoader(), scheduled -> {
-                            if (player.hasPermission("packmerger.notify")) player.sendMessage(component);
-                        }, null);
+                        plugin.scheduler().runForPlayer(player, () -> {
+                            if (player.hasPermission("packmerger.notify")) plugin.send(player, component);
+                        });
                     }
                     logger.info("Notified online players about new resource pack");
                 }
@@ -305,7 +288,7 @@ public class PackDistributor {
     /** Re-sends after a delay on the player's entity scheduler (cancelled with the player). */
     private void scheduleResend(Player player, long delayTicks) {
         UUID id = player.getUniqueId();
-        var task = player.getScheduler().runDelayed(plugin.getLoader(), scheduled -> {
+        var task = plugin.scheduler().runForPlayerLater(player, () -> {
             tracker.resendFinished(id);
             if (player.isOnline()) sendPack(player, true);
         }, () -> tracker.resendFinished(id), Math.max(1, delayTicks));
@@ -318,8 +301,8 @@ public class PackDistributor {
         if (!config.isRequired() || !config.isEnforceRequired()) return;
         Component message = miniMessage.deserialize(config.getEnforceKickMessage());
         logger.info("Kicking " + player.getName() + ": " + reason + " (distribution.enforce-required)");
-        player.getScheduler().run(plugin.getLoader(), scheduled -> {
-            if (player.isOnline()) player.kick(message);
-        }, null);
+        plugin.scheduler().runForPlayer(player, () -> {
+            if (player.isOnline()) plugin.getPlatform().kick(player, message);
+        });
     }
 }

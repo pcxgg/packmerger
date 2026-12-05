@@ -9,6 +9,15 @@
 # TextComponent.Builder.build() and throws NoSuchMethodError on older servers).
 # Test on the newest (plugwright e2e on 26.3) and smoke on 1.21.x.
 paper = "1.21.4-R0.1-SNAPSHOT"
+# Shared plugin code (everything outside the Paper platform layer) compiles against the
+# Spigot API of the oldest supported release: the build fails if it uses a Paper-only API.
+spigot = "1.21.4-R0.1-SNAPSHOT"
+# Adventure as Paper 1.21.4 ships it: the shared code compiles against this.
+adventure = "4.20.0"
+# Spigot has no Adventure: the jar bundles adventure-platform-bukkit and MiniMessage (and
+# their Adventure closure) for Spigot only; the loader adds them on Spigot, never on Paper.
+adventure-platform = "4.4.1"
+adventure-spigot = "4.21.0"
 # MinIO 9.x is a major API rewrite (io.minio.http.Method -> io.minio.Http.Method);
 # S3UploadProvider was migrated for it. The runtime S3 upload path is not CI-verified.
 minio = "9.0.3"
@@ -24,6 +33,13 @@ plugwright = "3.1.0-pcx.1"
 
 [libraries]
 paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper" }
+spigot-api = { module = "org.spigotmc:spigot-api", version.ref = "spigot" }
+adventure-api = { module = "net.kyori:adventure-api", version.ref = "adventure" }
+adventure-minimessage = { module = "net.kyori:adventure-text-minimessage", version.ref = "adventure" }
+adventure-legacy = { module = "net.kyori:adventure-text-serializer-legacy", version.ref = "adventure" }
+adventure-platform-bukkit = { module = "net.kyori:adventure-platform-bukkit", version.ref = "adventure-platform" }
+adventure-platform-api = { module = "net.kyori:adventure-platform-api", version.ref = "adventure-platform" }
+adventure-spigot-minimessage = { module = "net.kyori:adventure-text-minimessage", version.ref = "adventure-spigot" }
 velocity-api = { module = "com.velocitypowered:velocity-api", version.ref = "velocity" }
 bungeecord-api = { module = "net.md-5:bungeecord-api", version.ref = "bungeecord" }
 minio = { module = "io.minio:minio", version.ref = "minio" }

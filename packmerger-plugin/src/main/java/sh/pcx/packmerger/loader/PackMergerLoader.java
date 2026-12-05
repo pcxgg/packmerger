@@ -38,6 +38,12 @@ import java.util.logging.Level;
  * <p>Jars are cached per-plugin: downloads happen once, then subsequent starts reuse
  * {@code plugins/PackMerger/libraries/} after verifying the cached file's
  * checksum still matches.</p>
+ *
+ * <p>On Spigot, which has no Adventure, the loader also adds the Adventure jars bundled in
+ * the plugin jar ({@code META-INF/packmerger/spigot-libs/}, extracted to
+ * {@code plugins/PackMerger/libraries/spigot/} and checked against their SHA-256) and loads
+ * {@code net.kyori} from them. On Paper and Folia it never does: Adventure is the server's
+ * own there, so no second copy can leak into native Paper calls.</p>
  */
 public class PackMergerLoader extends JavaPlugin {
 
@@ -61,6 +67,12 @@ public class PackMergerLoader extends JavaPlugin {
 
     /** Whether {@link #ensureRuntimeLibraries()} has added the dependency jars. */
     private boolean runtimeLibrariesLoaded;
+
+    /** Present on Paper (1.20+) and Folia, absent on Spigot: same check as the platform layer. */
+    static final String PAPER_MARKER = "io.papermc.paper.threadedregions.scheduler.AsyncScheduler";
+
+    /** Where the Spigot-only Adventure jars sit inside the plugin jar, with their index. */
+    static final String SPIGOT_LIBS = "META-INF/packmerger/spigot-libs/";
 
     @Override
     public void onLoad() {
@@ -128,6 +140,12 @@ public class PackMergerLoader extends JavaPlugin {
                 new URL[] { pluginJar },
                 getClass().getClassLoader());
 
+        if (!isPaper(getClass().getClassLoader())) {
+            // Spigot: PackMerger brings its own Adventure, isolated from other plugins.
+            isolatedClassLoader.addJars(extractSpigotLibraries());
+            isolatedClassLoader.bundledAdventure = true;
+        }
+
         Class<?> bootstrapClass = isolatedClassLoader.loadClass(BOOTSTRAP_CLASS);
         Constructor<?> constructor = bootstrapClass.getConstructor();
         bootstrap = constructor.newInstance();
@@ -160,6 +178,65 @@ public class PackMergerLoader extends JavaPlugin {
         }
         isolatedClassLoader.addJars(jarUrls);
         runtimeLibrariesLoaded = true;
+    }
+
+    /** @return {@code true} on Paper and Folia, {@code false} on Spigot */
+    static boolean isPaper(ClassLoader serverSide) {
+        try {
+            Class.forName(PAPER_MARKER, false, serverSide);
+            return true;
+        } catch (ClassNotFoundException | LinkageError e) {
+            return false;
+        }
+    }
+
+    /**
+     * Copies the bundled Adventure jars to {@code libraries/spigot/} (unless an identical
+     * copy is there) and verifies each against the SHA-256 in the bundled index.
+     */
+    private List<URL> extractSpigotLibraries() throws IOException {
+        Path dir = getDataFolder().toPath().resolve("libraries").resolve("spigot");
+        Files.createDirectories(dir);
+        List<String[]> entries = new ArrayList<>();
+        try (InputStream index = getResource(SPIGOT_LIBS + "index.txt")) {
+            if (index == null) throw new IOException("the plugin jar has no " + SPIGOT_LIBS + "index.txt");
+            entries.addAll(parseIndex(new String(index.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8)));
+        }
+        List<URL> urls = new ArrayList<>();
+        for (String[] entry : entries) {
+            Path target = dir.resolve(entry[0]);
+            if (!Files.isRegularFile(target) || !verifyChecksum(target, entry[1])) {
+                try (InputStream in = getResource(SPIGOT_LIBS + entry[0])) {
+                    if (in == null) throw new IOException("the plugin jar has no " + SPIGOT_LIBS + entry[0]);
+                    Files.copy(in, target, StandardCopyOption.REPLACE_EXISTING);
+                }
+                if (!verifyChecksum(target, entry[1])) {
+                    throw new IOException("checksum mismatch for the bundled " + entry[0]);
+                }
+            }
+            urls.add(target.toUri().toURL());
+        }
+        getLogger().info("Spigot detected: using PackMerger's bundled Adventure (" + urls.size() + " jars)");
+        return urls;
+    }
+
+    /**
+     * Parses the bundled index: one {@code <file name> <base64 SHA-256>} per line.
+     * A file name with a path separator or {@code ..} is rejected.
+     */
+    static List<String[]> parseIndex(String text) throws IOException {
+        List<String[]> out = new ArrayList<>();
+        for (String line : text.split("\\R")) {
+            line = line.trim();
+            if (line.isEmpty()) continue;
+            String[] parts = line.split(" ");
+            if (parts.length != 2 || !parts[0].endsWith(".jar") || parts[0].contains("/")
+                    || parts[0].contains("\\") || parts[0].contains("..")) {
+                throw new IOException("malformed spigot-libs index line: " + line);
+            }
+            out.add(parts);
+        }
+        return out;
     }
 
     /** @return {@code true} once the runtime dependencies are on the plugin's classpath */
@@ -259,6 +336,15 @@ public class PackMergerLoader extends JavaPlugin {
      *         the JDK and other plugins)
      */
     static boolean loadsFromIsolated(String className) {
+        return loadsFromIsolated(className, false);
+    }
+
+    /**
+     * @param bundledAdventure {@code true} on Spigot, where {@code net.kyori} comes from
+     *                         PackMerger's own bundled jars; on Paper it is the server's
+     */
+    static boolean loadsFromIsolated(String className, boolean bundledAdventure) {
+        if (bundledAdventure && className.startsWith("net.kyori.")) return true;
         // Loader classes stay in the parent classloader — they're the entry point.
         if (className.startsWith("sh.pcx.packmerger.loader.")) return false;
         for (String prefix : SHARED_API_PREFIXES) {
@@ -307,6 +393,9 @@ public class PackMergerLoader extends JavaPlugin {
                 "sh.pcx.packmerger."       // plugin classes (except loader)
         };
 
+        /** Set on Spigot once the bundled Adventure jars are added. */
+        volatile boolean bundledAdventure;
+
         IsolatedURLClassLoader(URL[] urls, ClassLoader parent) {
             super(urls, parent);
         }
@@ -338,7 +427,7 @@ public class PackMergerLoader extends JavaPlugin {
         }
 
         private boolean shouldLoadFromSelf(String name) {
-            return loadsFromIsolated(name);
+            return loadsFromIsolated(name, bundledAdventure);
         }
     }
 }

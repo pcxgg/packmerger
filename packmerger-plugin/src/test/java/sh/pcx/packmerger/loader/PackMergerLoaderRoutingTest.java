@@ -55,6 +55,27 @@ class PackMergerLoaderRoutingTest {
         assertFalse(PackMergerLoader.loadsFromIsolated("com.google.gson.Gson"));
     }
 
+    @Test
+    void adventureIsTheServersUnlessBundledForSpigot() {
+        assertFalse(PackMergerLoader.loadsFromIsolated("net.kyori.adventure.text.Component"));
+        assertFalse(PackMergerLoader.loadsFromIsolated("net.kyori.adventure.text.Component", false));
+        assertTrue(PackMergerLoader.loadsFromIsolated("net.kyori.adventure.text.Component", true));
+        assertTrue(PackMergerLoader.loadsFromIsolated("net.kyori.adventure.platform.bukkit.BukkitAudiences", true));
+        // The public API stays shared either way.
+        assertFalse(PackMergerLoader.loadsFromIsolated("sh.pcx.packmerger.api.PackMergerApi", true));
+    }
+
+    @Test
+    void spigotLibraryIndexIsParsedAndPathsAreRejected() throws Exception {
+        List<String[]> entries = PackMergerLoader.parseIndex("a-1.0.jar AAA=\r\n\nb-2.jar BBB=\n");
+        assertEquals(2, entries.size());
+        assertEquals("a-1.0.jar", entries.get(0)[0]);
+        assertEquals("BBB=", entries.get(1)[1]);
+        for (String bad : List.of("../x.jar AAA=", "dir/x.jar AAA=", "x.jar", "x.txt AAA=", "x.jar A B")) {
+            assertThrows(java.io.IOException.class, () -> PackMergerLoader.parseIndex(bad), bad);
+        }
+    }
+
     /** Every PackMerger type reachable from a public API signature must be shared too. */
     @Test
     void everyPackMergerTypeInApiSignaturesIsShared() {

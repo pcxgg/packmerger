@@ -1,6 +1,5 @@
 package sh.pcx.packmerger.discovery;
 
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.Bukkit;
 import sh.pcx.packmerger.PackMergerBootstrap;
 import sh.pcx.packmerger.PluginLogger;
@@ -41,7 +40,7 @@ public class PluginPackManager {
     private final File stageDir;
 
     private volatile PluginPackStager stager;
-    private volatile ScheduledTask watchTask;
+    private volatile sh.pcx.packmerger.platform.Scheduler.Task watchTask;
 
     /** Re-download URL-published packs on the next pass (startup and /pm reload). */
     private volatile boolean refreshRemote = true;
@@ -201,8 +200,7 @@ public class PluginPackManager {
             return;
         }
         long delay = Math.max(5, plugin.getConfigManager().getPluginPacksWatchIntervalSeconds());
-        Bukkit.getAsyncScheduler().runDelayed(plugin.getLoader(), t -> plugin.mergeAndUpload(null),
-                delay, TimeUnit.SECONDS);
+        plugin.scheduler().runAsyncLater(() -> plugin.mergeAndUpload(null), delay, TimeUnit.SECONDS);
     }
 
     /** Downloads a URL-published plugin pack into the stage dir via the remote pack fetcher. */
@@ -228,14 +226,13 @@ public class PluginPackManager {
         ConfigManager cfg = plugin.getConfigManager();
         if (!cfg.isPluginPacksEnabled() || !cfg.isPluginPacksWatchEnabled()) return;
         long interval = cfg.getPluginPacksWatchIntervalSeconds();
-        watchTask = Bukkit.getAsyncScheduler().runAtFixedRate(plugin.getLoader(), t -> pollOnce(),
-                interval, interval, TimeUnit.SECONDS);
+        watchTask = plugin.scheduler().runAsyncAtFixedRate(this::pollOnce, interval, interval, TimeUnit.SECONDS);
         logger.debug("[plugin-packs] watching plugin pack sources every " + interval + "s");
     }
 
     /** Stops the source watcher. Safe to call when it is not running. */
     public void stopWatcher() {
-        ScheduledTask t = watchTask;
+        sh.pcx.packmerger.platform.Scheduler.Task t = watchTask;
         watchTask = null;
         if (t != null) t.cancel();
     }

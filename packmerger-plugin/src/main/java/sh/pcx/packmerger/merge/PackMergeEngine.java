@@ -85,7 +85,7 @@ public class PackMergeEngine {
     public PackMergeEngine(PackMergerBootstrap plugin) {
         this.plugin = plugin;
         this.logger = plugin.getPluginLogger();
-        this.minecraftVersion = PackValidator::getMinecraftVersion;
+        this.minecraftVersion = () -> plugin.getPlatform().minecraftVersion();
         // Read on every merge so /pm reload applies a changed merge.model-policy.
         Supplier<ModelPolicy> modelPolicy = () -> plugin.getConfigManager().getModelPolicy();
         // Every assets/ pattern also matches the same path inside an overlay directory.

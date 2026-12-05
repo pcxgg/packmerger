@@ -17,6 +17,22 @@ java {
 repositories {
     mavenCentral()
     maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+    maven {
+        url = 'https://hub.spigotmc.org/nexus/content/repositories/snapshots/'
+        content { includeGroup 'org.spigotmc' }
+    }
+}
+
+// Two source sets make one jar:
+//   main   shared code, compiled against the Spigot API (and Adventure 4.20): the build
+//          fails if it uses a Paper-only API. This is the Spigot build-time guard.
+//   paper  the Paper/Folia platform layer (sh.pcx.packmerger.platform.paper), compiled
+//          against the Paper API. Loaded only on Paper and Folia, chosen at startup.
+sourceSets {
+    paper {
+        java.srcDir 'src/paper/java'
+        compileClasspath += sourceSets.main.output
+    }
 }
 
 // Declarative list of dependencies the PackMergerLoader downloads at runtime
@@ -25,10 +41,23 @@ repositories {
 // transitive closure and nothing else.
 configurations {
     runtimeDownload
+    // Adventure for Spigot (platform-bukkit + MiniMessage and their closure), bundled into
+    // the jar as nested jars under META-INF/packmerger/spigot-libs/.
+    spigotAdventure { transitive = true }
 }
 
 dependencies {
-    compileOnly libs.paper.api
+    compileOnly libs.spigot.api
+    compileOnly libs.adventure.api
+    compileOnly libs.adventure.minimessage
+    compileOnly libs.adventure.legacy
+    compileOnly(libs.adventure.platform.bukkit) { transitive = false }
+    compileOnly(libs.adventure.platform.api) { transitive = false }
+
+    paperCompileOnly libs.paper.api
+
+    spigotAdventure libs.adventure.platform.bukkit
+    spigotAdventure libs.adventure.spigot.minimessage
 
     // Bedrock converter module — shaded into the plugin jar (pure Java + Gson,
     // which Paper provides at runtime).
@@ -133,8 +162,39 @@ tasks.named('test') {
     useJUnitPlatform()
 }
 
+// Adventure for Spigot, as nested jars plus an index (name + base64 SHA-256 per line)
+// that PackMergerLoader reads to extract, verify and add them on Spigot only. Only the
+// net.kyori artifacts: Gson and the annotations jar are the server's or not needed.
+def spigotLibsDir = layout.buildDirectory.dir('generated/spigot-libs')
+def stageSpigotLibs = tasks.register('stageSpigotLibs') {
+    inputs.files(configurations.spigotAdventure)
+    outputs.dir(spigotLibsDir)
+    def outRoot = spigotLibsDir
+    def artifacts = configurations.spigotAdventure.incoming.artifacts.resolvedArtifacts
+    doLast {
+        def out = outRoot.get().dir('META-INF/packmerger/spigot-libs').asFile
+        out.deleteDir()
+        out.mkdirs()
+        def digest = java.security.MessageDigest.getInstance('SHA-256')
+        def lines = []
+        artifacts.get().findAll { art ->
+            art.id.componentIdentifier instanceof org.gradle.api.artifacts.component.ModuleComponentIdentifier &&
+                art.id.componentIdentifier.group == 'net.kyori'
+        }.sort { it.file.name }.each { art ->
+            def bytes = art.file.bytes
+            digest.reset()
+            new File(out, art.file.name).bytes = bytes
+            lines << "${art.file.name} ${digest.digest(bytes).encodeBase64()}"
+        }
+        new File(out, 'index.txt').text = lines.join('\n') + '\n'
+    }
+}
+
 tasks.named('shadowJar') {
     archiveClassifier.set('')
+    // The Paper/Folia platform layer, loaded by name on Paper and Folia only.
+    from(sourceSets.paper.output)
+    from(stageSpigotLibs)
     relocate 'org.bstats', 'sh.pcx.packmerger.libs.bstats'
 
     mergeServiceFiles()

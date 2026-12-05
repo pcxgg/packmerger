@@ -1,6 +1,5 @@
 package sh.pcx.packmerger.listeners;
 
-import io.papermc.paper.threadedregions.scheduler.ScheduledTask;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.EventPriority;
@@ -9,6 +8,7 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 import sh.pcx.packmerger.PackMergerBootstrap;
 import sh.pcx.packmerger.PluginLogger;
+import sh.pcx.packmerger.platform.Scheduler;
 
 import java.util.Map;
 import java.util.UUID;
@@ -44,7 +44,7 @@ public class PlayerJoinListener implements Listener {
      * sent the pack yet (waiting for the join delay). Mapped by player UUID so
      * the task can be cancelled if the player disconnects before the delay expires.
      */
-    private final Map<UUID, ScheduledTask> pendingTasks = new ConcurrentHashMap<>();
+    private final Map<UUID, Scheduler.Task> pendingTasks = new ConcurrentHashMap<>();
 
     /**
      * Creates a new player join listener.
@@ -77,7 +77,7 @@ public class PlayerJoinListener implements Listener {
         if (plugin.getUpdateChecker() != null && player.hasPermission("packmerger.admin")) {
             String msg = plugin.getUpdateChecker().updateMessageOrNull();
             if (msg != null) {
-                player.sendMessage(net.kyori.adventure.text.Component.text(msg));
+                plugin.send(player, net.kyori.adventure.text.Component.text(msg));
             }
         }
 
@@ -85,10 +85,10 @@ public class PlayerJoinListener implements Listener {
         // self-host URL, failed reachability verification, or a fallback in use).
         // Sent a few seconds after join so it isn't buried under join/MOTD messages.
         if (player.hasPermission("packmerger.admin") && plugin.getHostingProblem() != null) {
-            player.getScheduler().runDelayed(plugin.getLoader(), task -> {
+            plugin.scheduler().runForPlayerLater(player, () -> {
                 String hostingProblem = plugin.getHostingProblem();
                 if (hostingProblem != null) {
-                    player.sendMessage(net.kyori.adventure.text.Component.text("[PackMerger] " + hostingProblem,
+                    plugin.send(player, net.kyori.adventure.text.Component.text("[PackMerger] " + hostingProblem,
                             net.kyori.adventure.text.format.NamedTextColor.RED));
                 }
             }, null, 40L);
@@ -99,7 +99,7 @@ public class PlayerJoinListener implements Listener {
         if (plugin.getPluginPackManager() != null && player.hasPermission("packmerger.admin")) {
             String advisory = plugin.getPluginPackManager().getAdvisoryMessageOrNull();
             if (advisory != null) {
-                player.sendMessage(net.kyori.adventure.text.Component.text(advisory));
+                plugin.send(player, net.kyori.adventure.text.Component.text(advisory));
             }
         }
 
@@ -107,9 +107,9 @@ public class PlayerJoinListener implements Listener {
         // protect it against unzipping), unless dismissed with /pm fixup dismiss.
         if (plugin.getCompetingHostManager() != null && player.hasPermission("packmerger.admin")
                 && !plugin.getCompetingHostManager().getFindings().isEmpty()) {
-            player.getScheduler().runDelayed(plugin.getLoader(), task -> {
+            plugin.scheduler().runForPlayerLater(player, () -> {
                 for (String line : plugin.getCompetingHostManager().joinNotice()) {
-                    player.sendMessage(net.kyori.adventure.text.Component.text(line,
+                    plugin.send(player, net.kyori.adventure.text.Component.text(line,
                             net.kyori.adventure.text.format.NamedTextColor.GOLD));
                 }
             }, null, 40L);
@@ -126,8 +126,8 @@ public class PlayerJoinListener implements Listener {
         // Paper-compatible. The entity scheduler automatically retires the task
         // if the player disconnects before the delay fires, but we still clean
         // up pendingTasks on quit for belt-and-braces.
-        ScheduledTask task = player.getScheduler().runDelayed(plugin.getLoader(),
-                scheduled -> {
+        Scheduler.Task task = plugin.scheduler().runForPlayerLater(player,
+                () -> {
                     pendingTasks.remove(player.getUniqueId());
                     if (player.isOnline()) {
                         plugin.getDistributor().sendPack(player, false);
@@ -164,7 +164,7 @@ public class PlayerJoinListener implements Listener {
     @EventHandler
     public void onPlayerQuit(org.bukkit.event.player.PlayerQuitEvent event) {
         UUID uuid = event.getPlayer().getUniqueId();
-        ScheduledTask task = pendingTasks.remove(uuid);
+        Scheduler.Task task = pendingTasks.remove(uuid);
         if (task != null) {
             task.cancel();
         }
