@@ -1,6 +1,7 @@
 import { expect, test } from '@plugwright/runner';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
 // Smoke tests for the platforms outside the main 26.3 suite, each run on its own:
@@ -13,20 +14,31 @@ import { fileURLToPath } from 'node:url';
 const only = { environments: ['paper1214', 'folia', 'spigot'] };
 
 /**
- * Self-host URL of the environment this run is against. The runner does not tell a spec
- * its environment's name, so find the run directory whose staged e2e-ports.json has the
- * server port the bots connect to.
+ * PackMerger's data folder and self-host port for the environment this run is against. The
+ * runner does not tell a spec its environment's name, so find the run directory whose
+ * staged e2e-ports.json has the server port the bots connect to.
  */
-function packUrl(server: any): string {
+function staged(server: any): { pluginDir: string; httpPort: number } {
   const serverPort: number = server.session.env.connection().port;
   const generated = fileURLToPath(new URL('../../generated/', import.meta.url));
   for (const env of readdirSync(generated)) {
-    const file = `${generated}${env}/run/plugins/PackMerger/e2e-ports.json`;
+    const pluginDir = `${generated}${env}/run/plugins/PackMerger/`;
+    const file = `${pluginDir}e2e-ports.json`;
     if (!existsSync(file)) continue;
     const ports: { httpPort: number; serverPort: number } = JSON.parse(readFileSync(file, 'utf8'));
-    if (ports.serverPort === serverPort) return `http://localhost:${ports.httpPort}/pack`;
+    if (ports.serverPort === serverPort) return { pluginDir, httpPort: ports.httpPort };
   }
   throw new Error(`no staged e2e-ports.json for server port ${serverPort}`);
+}
+
+function packUrl(server: any): string {
+  return `http://localhost:${staged(server).httpPort}/pack`;
+}
+
+/** minecraft-protocol from the runner's own dependencies (this package does not depend on it). */
+function minecraftProtocol(): any {
+  const runner = createRequire(import.meta.url).resolve('@plugwright/runner');
+  return createRequire(runner)('minecraft-protocol');
 }
 
 function nextOffer(bot: any, timeoutMs = 15_000): Promise<{ uuid: string; url: string; hash: string }> {
@@ -71,3 +83,59 @@ test('smoke: /pm status answers on the console', only, async ({ server }) => {
   expect(reply).toContain('PackMerger Status');
   expect(reply).toContain(`Pack URL: ${packUrl(server)}`);
 });
+
+test('smoke: configuration-phase delivery offers the pack before join where the server has the API', only,
+  async ({ player, server, cleanup }) => {
+    const config = `${staged(server).pluginDir}config.yml`;
+    const original = readFileSync(config, 'utf8');
+    const block = /^distribution:\n  enabled: true\n/m;
+    expect(block.test(original)).toBe(true);
+    const reload = async () => {
+      const mark = server.session.consoleLog.length;
+      await server.execute('pm reload');
+      await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${packUrl(server)}`,
+        { since: mark, timeout: 30_000 });
+    };
+    cleanup(async () => {
+      writeFileSync(config, original);
+      await reload();
+    });
+    writeFileSync(config, original.replace(block,
+      'distribution:\n  enabled: true\n  configuration-phase:\n    enabled: true\n    timeout-seconds: 10\n'));
+    await reload();
+
+    const status = (await server.execute('pm status')).replace(/§[0-9a-fk-orx]/gi, '');
+    if (status.includes('Delivery: at join (configuration phase unavailable on')) {
+      // Spigot, and Paper/Folia before 1.21.7: the join-time send stays in charge.
+      return;
+    }
+    expect(status).toContain('Delivery: configuration phase, join-time fallback');
+
+    // A raw protocol client, so the offer can be answered while still configuring.
+    const mc = minecraftProtocol();
+    const { host, port } = server.session.env.connection();
+    const client = mc.createClient({ host, port, username: 'CfgPhaseBot', auth: 'offline', version: player.bot.version });
+    cleanup(async () => client.end());
+    const offers: { state: string; url: string; hash: string }[] = [];
+    client.on('add_resource_pack', (data: any) => {
+      offers.push({ state: client.state, url: data.url, hash: data.hash });
+      if (client.state === 'configuration') {
+        client.write('resource_pack_receive', { uuid: data.uuid, result: 3 });
+        client.write('resource_pack_receive', { uuid: data.uuid, result: 0 });
+      }
+    });
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('CfgPhaseBot did not reach the play state')), 30_000);
+      client.once('login', () => { clearTimeout(timer); resolve(); });
+      client.once('error', (e: Error) => { clearTimeout(timer); reject(e); });
+      client.once('end', (reason: string) => { clearTimeout(timer); reject(new Error(`disconnected: ${reason}`)); });
+    });
+    expect(offers.length).toBe(1);
+    expect(offers[0].state).toBe('configuration');
+    expect(offers[0].url).toBe(packUrl(server));
+    const bytes = Buffer.from(await (await fetch(packUrl(server))).arrayBuffer());
+    expect(offers[0].hash).toBe(createHash('sha1').update(bytes).digest('hex'));
+    // The fixture's join delay is 60 ticks: no second offer after join for a pack already loaded.
+    await new Promise((resolve) => setTimeout(resolve, 6_000));
+    expect(offers.length).toBe(1);
+  });
