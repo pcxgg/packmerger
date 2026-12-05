@@ -4,10 +4,12 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonSyntaxException;
 import sh.pcx.packmerger.PackMergerBootstrap;
-import sh.pcx.packmerger.PluginLogger;
+import sh.pcx.packmerger.merge.MergeLimits;
 
 import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,6 +26,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.regex.Matcher;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 /**
@@ -44,19 +47,43 @@ public class RemotePackManager {
 
     private static final Pattern ENV_VAR = Pattern.compile("\\$\\{([A-Z_][A-Z0-9_]*)\\}");
 
-    private final PackMergerBootstrap plugin;
-    private final PluginLogger logger;
+    /** The messages the fetcher logs; the plugin routes them to its {@link PluginLogger}. */
+    public interface Log {
+        void remote(String message);
+        void warning(String message);
+        void debug(String message);
+    }
+
+    private final Log logger;
     private final HttpClient client;
     private final File cacheDir;
+    private final Supplier<MergeLimits> limits;
 
     public RemotePackManager(PackMergerBootstrap plugin) {
-        this.plugin = plugin;
-        this.logger = plugin.getPluginLogger();
-        this.client = HttpClient.newBuilder()
-                .connectTimeout(Duration.ofSeconds(30))
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-        this.cacheDir = new File(plugin.getPacksFolder(), ".remote-cache");
+        this(pluginLog(plugin),
+                HttpClient.newBuilder()
+                        .connectTimeout(Duration.ofSeconds(30))
+                        .followRedirects(HttpClient.Redirect.NORMAL)
+                        .build(),
+                new File(plugin.getPacksFolder(), ".remote-cache"),
+                () -> plugin.getConfigManager() == null ? MergeLimits.DEFAULT
+                        : plugin.getConfigManager().getMergeLimits());
+    }
+
+    /** Visible for testing: a fetcher with its own client, cache folder and caps. */
+    RemotePackManager(Log logger, HttpClient client, File cacheDir, Supplier<MergeLimits> limits) {
+        this.logger = logger;
+        this.client = client;
+        this.cacheDir = cacheDir;
+        this.limits = limits;
+    }
+
+    private static Log pluginLog(PackMergerBootstrap plugin) {
+        return new Log() {
+            @Override public void remote(String message) { plugin.getPluginLogger().remote(message); }
+            @Override public void warning(String message) { plugin.getPluginLogger().warning(message); }
+            @Override public void debug(String message) { plugin.getPluginLogger().debug(message); }
+        };
     }
 
     /** @return {@code packs/.remote-cache/} — created on demand */
@@ -112,65 +139,153 @@ public class RemotePackManager {
     public FetchResult fetchInto(RemoteSpec spec, File dir) {
         dir.mkdirs();
         String resolvedUrl = substituteEnv(spec.url());
+        // Log the configured URL, never the resolved one: ${VAR} may hold a token,
+        // and query strings / user-info often carry credentials too.
+        String shownUrl = redactUrl(spec.url());
         File cacheFile = new File(dir, spec.alias() + ".zip");
         File metaFile = new File(dir, spec.alias() + ".meta.json");
 
         // HTTPS guard — overridden only when allow-http is explicitly set
         if (resolvedUrl.startsWith("http://") && !spec.allowHttp()) {
-            String msg = "refusing plain-HTTP URL (set allow-http: true to opt in): " + resolvedUrl;
+            String msg = "refusing plain-HTTP URL (set allow-http: true to opt in): " + shownUrl;
             logger.warning("[remote] " + msg);
-            return new FetchResult(spec.alias(),
-                    cacheFile.isFile() ? FetchResult.Status.ERROR_USING_CACHE : FetchResult.Status.ERROR_NO_CACHE, msg);
+            return failure(spec, cacheFile, msg);
         }
 
-        CachedMeta meta = loadMeta(metaFile);
+        // Conditional headers only make sense while the cached zip is still there: if
+        // someone deleted it, a 304 would leave nothing to merge.
+        CachedMeta meta = cacheFile.isFile() ? loadMeta(metaFile) : null;
 
-        HttpRequest.Builder req = HttpRequest.newBuilder()
-                .uri(URI.create(resolvedUrl))
-                .timeout(Duration.ofMinutes(5))
-                .GET();
+        HttpRequest.Builder req;
+        try {
+            req = HttpRequest.newBuilder()
+                    .uri(URI.create(resolvedUrl))
+                    .timeout(Duration.ofMinutes(5))
+                    .GET();
+        } catch (IllegalArgumentException e) {
+            String msg = "invalid URL " + shownUrl;
+            logger.warning("[remote] " + spec.alias() + ": " + msg);
+            return failure(spec, cacheFile, msg);
+        }
         applyAuth(req, spec.auth());
         if (meta != null && meta.etag() != null) req.header("If-None-Match", meta.etag());
         if (meta != null && meta.lastModified() != null) req.header("If-Modified-Since", meta.lastModified());
 
+        File tmp = new File(dir, spec.alias() + ".zip.part");
         try {
-            HttpResponse<byte[]> resp = client.send(req.build(), HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<InputStream> resp = client.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
             int code = resp.statusCode();
-            if (code == 304) {
-                logger.remote("not modified: " + spec.alias() + " (using cache)");
-                return new FetchResult(spec.alias(), FetchResult.Status.NOT_MODIFIED, "304 Not Modified");
+            try (InputStream body = resp.body()) {
+                if (code == 304) {
+                    if (!cacheFile.isFile()) {
+                        String msg = "304 Not Modified but no cached copy to use";
+                        logger.warning("[remote] " + spec.alias() + ": " + msg);
+                        return failure(spec, cacheFile, msg);
+                    }
+                    logger.remote("not modified: " + spec.alias() + " (using cache)");
+                    return new FetchResult(spec.alias(), FetchResult.Status.NOT_MODIFIED, "304 Not Modified");
+                }
+                if (code < 200 || code >= 300) {
+                    String msg = "HTTP " + code + " from " + shownUrl;
+                    logger.warning("[remote] " + spec.alias() + ": " + msg);
+                    return failure(spec, cacheFile, msg);
+                }
+
+                MergeLimits caps = limits.get();
+                long declared = resp.headers().firstValueAsLong("Content-Length").orElse(-1);
+                if (declared >= 0 && caps.downloadTooLarge(declared)) {
+                    String msg = tooLargeMessage(declared, caps);
+                    logger.warning("[remote] " + spec.alias() + ": " + msg);
+                    return failure(spec, cacheFile, msg);
+                }
+
+                // Stream to a temp file, then atomic-rename so a torn or oversized
+                // download never replaces a good cached copy.
+                long written = copyCapped(body, tmp.toPath(), caps.maxRemoteDownloadBytes());
+                if (written < 0) {
+                    Files.deleteIfExists(tmp.toPath());
+                    String msg = tooLargeMessage(-1, caps);
+                    logger.warning("[remote] " + spec.alias() + ": " + msg);
+                    return failure(spec, cacheFile, msg);
+                }
+                Files.move(tmp.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+
+                // Capture conditional-request headers for next time
+                CachedMeta newMeta = new CachedMeta(
+                        resp.headers().firstValue("ETag").orElse(null),
+                        resp.headers().firstValue("Last-Modified").orElse(null),
+                        Instant.now().toString());
+                saveMeta(metaFile, newMeta);
+
+                logger.remote("fetched " + spec.alias() + ": " + written + " bytes");
+                return new FetchResult(spec.alias(), FetchResult.Status.FETCHED, written + " bytes");
             }
-            if (code < 200 || code >= 300) {
-                String msg = "HTTP " + code + " from " + resolvedUrl;
-                logger.warning("[remote] " + spec.alias() + ": " + msg);
-                return new FetchResult(spec.alias(),
-                        cacheFile.isFile() ? FetchResult.Status.ERROR_USING_CACHE : FetchResult.Status.ERROR_NO_CACHE,
-                        msg);
-            }
-
-            // Write to a temp file then atomic-rename so a torn download doesn't corrupt cache
-            File tmp = new File(dir, spec.alias() + ".zip.part");
-            Files.write(tmp.toPath(), resp.body());
-            Files.move(tmp.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
-
-            // Capture conditional-request headers for next time
-            CachedMeta newMeta = new CachedMeta(
-                    resp.headers().firstValue("ETag").orElse(null),
-                    resp.headers().firstValue("Last-Modified").orElse(null),
-                    Instant.now().toString());
-            saveMeta(metaFile, newMeta);
-
-            logger.remote("fetched " + spec.alias() + ": " + resp.body().length + " bytes");
-            return new FetchResult(spec.alias(), FetchResult.Status.FETCHED,
-                    resp.body().length + " bytes");
         } catch (IOException | InterruptedException e) {
             if (e instanceof InterruptedException) Thread.currentThread().interrupt();
-            String msg = e.getClass().getSimpleName() + ": " + e.getMessage();
+            try { Files.deleteIfExists(tmp.toPath()); } catch (IOException ignored) { }
+            String msg = e.getClass().getSimpleName() + ": " + redactMessage(e.getMessage(), resolvedUrl, shownUrl);
             logger.warning("[remote] " + spec.alias() + ": " + msg);
-            return new FetchResult(spec.alias(),
-                    cacheFile.isFile() ? FetchResult.Status.ERROR_USING_CACHE : FetchResult.Status.ERROR_NO_CACHE,
-                    msg);
+            return failure(spec, cacheFile, msg);
         }
+    }
+
+    private static FetchResult failure(RemoteSpec spec, File cacheFile, String msg) {
+        return new FetchResult(spec.alias(),
+                cacheFile.isFile() ? FetchResult.Status.ERROR_USING_CACHE : FetchResult.Status.ERROR_NO_CACHE, msg);
+    }
+
+    private static String tooLargeMessage(long size, MergeLimits caps) {
+        return "download " + (size >= 0 ? "of " + MergeLimits.describe(size) + " " : "")
+                + "exceeds merge.limits.max-remote-download-mb ("
+                + MergeLimits.describe(caps.maxRemoteDownloadBytes()) + "); aborted";
+    }
+
+    /**
+     * Copies {@code in} to {@code target}, stopping once more than {@code cap} bytes
+     * have arrived ({@code cap <= 0}: no cap).
+     *
+     * @return the bytes written, or {@code -1} if the cap was exceeded
+     */
+    static long copyCapped(InputStream in, Path target, long cap) throws IOException {
+        long total = 0;
+        byte[] buf = new byte[64 * 1024];
+        try (OutputStream out = Files.newOutputStream(target)) {
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                total += n;
+                if (cap > 0 && total > cap) return -1;
+                out.write(buf, 0, n);
+            }
+        }
+        return total;
+    }
+
+    /**
+     * Makes a URL safe to log: drops user-info and replaces the query and fragment
+     * with {@code ?…}. {@code ${VAR}} placeholders are kept as written (they name a
+     * variable, not its value). Visible for testing.
+     */
+    public static String redactUrl(String url) {
+        if (url == null) return null;
+        String out = url;
+        int hash = out.indexOf('#');
+        if (hash >= 0) out = out.substring(0, hash);
+        int q = out.indexOf('?');
+        boolean hadQuery = q >= 0;
+        if (hadQuery) out = out.substring(0, q);
+        int scheme = out.indexOf("://");
+        if (scheme >= 0) {
+            int hostStart = scheme + 3;
+            int pathStart = out.indexOf('/', hostStart);
+            int at = out.lastIndexOf('@', pathStart < 0 ? out.length() - 1 : pathStart);
+            if (at >= hostStart) out = out.substring(0, hostStart) + out.substring(at + 1);
+        }
+        return hadQuery ? out + "?…" : out;
+    }
+
+    private static String redactMessage(String message, String resolvedUrl, String shownUrl) {
+        if (message == null) return null;
+        return resolvedUrl == null || resolvedUrl.isEmpty() ? message : message.replace(resolvedUrl, shownUrl);
     }
 
     /**
