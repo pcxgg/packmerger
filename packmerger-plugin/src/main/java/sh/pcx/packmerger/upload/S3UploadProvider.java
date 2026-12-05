@@ -1,26 +1,14 @@
 package sh.pcx.packmerger.upload;
 
-import io.minio.GetPresignedObjectUrlArgs;
-import io.minio.ListObjectsArgs;
-import io.minio.MinioClient;
-import io.minio.RemoveObjectArgs;
-import io.minio.Result;
-import io.minio.UploadObjectArgs;
-import io.minio.Http;
-import io.minio.messages.Item;
-import sh.pcx.packmerger.PackMergerBootstrap;
-import sh.pcx.packmerger.PluginLogger;
 import sh.pcx.packmerger.config.ConfigManager;
 import sh.pcx.packmerger.remote.RemotePackManager;
 
 import java.io.File;
-import java.time.ZonedDateTime;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
-import java.util.Map;
-import java.util.concurrent.TimeUnit;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Upload provider that pushes the merged pack to any S3-compatible object
@@ -41,22 +29,73 @@ import java.util.concurrent.TimeUnit;
  *
  * <p>For private buckets, set {@code acl: "private"} and the provider will
  * return a presigned URL instead of a public one, valid for
- * {@code presign-duration-hours} hours. Public buckets return a plain URL
+ * {@code presign-duration-hours} hours (at most seven days). Public buckets return a plain URL
  * constructed either from {@code public-url-base} (typically a CDN domain
  * pointing at the bucket) or from endpoint + bucket + key.</p>
+ *
+ * <p><b>The SDK is loaded lazily.</b> This class has no SDK imports. The SDK-backed
+ * {@link S3Backend} is created on the first upload, after the runtime libraries were
+ * downloaded and verified ({@code backendFactory}); if that fails (no route to Maven
+ * Central), the upload fails with that reason, the rest of the plugin is unaffected,
+ * and the next upload tries again.</p>
+ *
+ * <p><b>Retention only touches this instance's own uploads</b>: see {@link S3Ledger}.</p>
  */
 public class S3UploadProvider implements UploadProvider {
 
-    private final PackMergerBootstrap plugin;
-    private final PluginLogger logger;
-    private final MinioClient client;
+    /** Creates the SDK-backed backend; may download libraries, so it can fail and block. */
+    public interface BackendFactory {
+        S3Backend create() throws Exception;
+    }
+
+    /** SigV4 presigned URLs cannot outlive seven days. */
+    static final int MAX_PRESIGN_HOURS = 7 * 24;
+
     private final ConfigManager.S3Config cfg;
+    private final String serverName;
+    private final BackendFactory backendFactory;
+    private final S3Ledger ledger;
+    private final Supplier<String> publishedUrl;
+    private final Consumer<String> info;
+    private final Consumer<String> warning;
+    private final Consumer<String> debug;
 
-    public S3UploadProvider(PackMergerBootstrap plugin) {
-        this.plugin = plugin;
-        this.logger = plugin.getPluginLogger();
-        this.cfg = plugin.getConfigManager().getS3Config();
+    private S3Backend backend;
 
+    /**
+     * @param cfg            {@code upload.s3}
+     * @param serverName     this server's name (stable key strategy)
+     * @param backendFactory creates the SDK-backed backend on first use
+     * @param ledger         record of this instance's uploads
+     * @param publishedUrl   supplies the URL of the currently published pack (never deleted), or {@code null}
+     * @throws IllegalStateException if the endpoint, bucket or credentials are missing
+     */
+    public S3UploadProvider(ConfigManager.S3Config cfg, String serverName, BackendFactory backendFactory,
+                            S3Ledger ledger, Supplier<String> publishedUrl,
+                            Consumer<String> info, Consumer<String> warning, Consumer<String> debug) {
+        this.cfg = cfg;
+        this.serverName = serverName;
+        this.backendFactory = backendFactory;
+        this.ledger = ledger;
+        this.publishedUrl = publishedUrl;
+        this.info = info;
+        this.warning = warning;
+        this.debug = debug;
+        validate(cfg);
+
+        info.accept("S3 provider configured: endpoint=" + cfg.endpoint()
+                + " bucket=" + cfg.bucket()
+                + " key-strategy=" + (cfg.isContentAddressed() ? "content-addressed" : "stable")
+                + " acl=" + cfg.acl());
+        if (cfg.isPrivateAcl() && cfg.presignHours() > MAX_PRESIGN_HOURS) {
+            warning.accept("upload.s3.presign-duration-hours is " + cfg.presignHours() + ", but presigned URLs "
+                    + "cannot be valid for more than " + MAX_PRESIGN_HOURS + " hours (7 days); using "
+                    + MAX_PRESIGN_HOURS + ".");
+        }
+    }
+
+    /** Checks the settings that need no SDK, so a misconfiguration is reported at startup. */
+    static void validate(ConfigManager.S3Config cfg) {
         if (cfg.endpoint().isEmpty() || cfg.bucket().isEmpty()) {
             throw new IllegalStateException("S3 upload provider requires upload.s3.endpoint and upload.s3.bucket to be set");
         }
@@ -65,80 +104,81 @@ public class S3UploadProvider implements UploadProvider {
         if (access == null || access.isEmpty() || secret == null || secret.isEmpty()) {
             throw new IllegalStateException("S3 upload provider requires upload.s3.access-key and upload.s3.secret-key to be set");
         }
+    }
 
-        this.client = MinioClient.builder()
-                .endpoint(cfg.endpoint())
-                .region(cfg.region())
-                .credentials(access, secret)
-                .build();
+    /** @return the backend, created (and its libraries loaded) on first use */
+    private synchronized S3Backend backend() throws Exception {
+        if (backend == null) {
+            try {
+                backend = backendFactory.create();
+            } catch (Exception | LinkageError e) {
+                throw new IllegalStateException("the S3 provider is unavailable: " + e.getMessage()
+                        + ". Uploads to S3 are skipped until this is fixed; everything else keeps working"
+                        + " (set upload.fallback, e.g. [\"self-host\"], to keep publishing meanwhile).", e);
+            }
+        }
+        return backend;
+    }
 
-        logger.upload("S3 provider ready: endpoint=" + cfg.endpoint()
-                + " bucket=" + cfg.bucket()
-                + " key-strategy=" + (cfg.isContentAddressed() ? "content-addressed" : "stable")
-                + " acl=" + cfg.acl());
+    /**
+     * Loads the SDK ahead of the first upload so a download problem is reported at
+     * startup instead of at the first merge. Blocks on the network: call it off the main
+     * thread. A failure is logged and retried by the next upload.
+     */
+    public void prepare() {
+        try {
+            backend();
+        } catch (Exception e) {
+            warning.accept(e.getMessage());
+        }
     }
 
     @Override
     public String upload(File file, String sha1Hex) throws Exception {
+        S3Backend s3 = backend();
         String key = resolveKey(sha1Hex);
 
-        Map<String, String> headers = new HashMap<>();
-        headers.put("Cache-Control", cfg.cacheControl());
-
-        UploadObjectArgs.Builder argsBuilder = UploadObjectArgs.builder()
-                .bucket(cfg.bucket())
-                .object(key)
-                .filename(file.getAbsolutePath())
-                .contentType("application/zip")
-                .headers(headers);
-
-        // MinIO sends ACL via extra headers; "public-read" is what public buckets expect
-        if (!cfg.acl().equalsIgnoreCase("private")) {
-            Map<String, String> userMeta = new HashMap<>();
-            // Most S3-compatible stores interpret x-amz-acl; R2 ignores it (rely on bucket policy)
-            userMeta.put("x-amz-acl", cfg.acl());
-            argsBuilder.extraHeaders(userMeta);
-        }
-
         long start = System.currentTimeMillis();
-        client.uploadObject(argsBuilder.build());
+        s3.upload(file, key, cfg.cacheControl(), cfg.isPrivateAcl() ? null : cfg.acl(), ledger.instanceId());
         long elapsed = System.currentTimeMillis() - start;
-        logger.upload("S3 uploaded: " + key + " (" + file.length() + " bytes, " + elapsed + "ms)");
+        info.accept("S3 uploaded: " + key + " (" + file.length() + " bytes, " + elapsed + "ms)");
 
-        // Retention: trim older content-addressed objects under the prefix.
-        if (cfg.isContentAddressed() && cfg.retainLatest() > 0) {
-            try {
-                enforceRetention(key);
-            } catch (Exception e) {
-                logger.warning("[s3] retention pass failed (" + e.getMessage() + "); continuing");
+        if (cfg.isContentAddressed()) {
+            ledger.record(scope(), key, System.currentTimeMillis());
+            saveLedger();
+            // Retention: trim this instance's older content-addressed objects.
+            if (cfg.retainLatest() > 0) {
+                try {
+                    enforceRetention(s3, key);
+                } catch (Exception e) {
+                    warning.accept("[s3] retention pass failed (" + e.getMessage() + "); continuing");
+                }
             }
         }
 
-        return buildPublicUrl(key);
+        return buildPublicUrl(s3, key);
     }
 
     /** Resolves the object key based on the configured strategy. */
-    private String resolveKey(String sha1Hex) {
+    String resolveKey(String sha1Hex) {
         String prefix = cfg.pathPrefix() == null ? "" : cfg.pathPrefix();
         if (cfg.isContentAddressed()) {
             return prefix + sha1Hex + ".zip";
         }
-        String serverName = plugin.getConfigManager().getServerName();
         String stable = (serverName == null || serverName.isEmpty() || serverName.equalsIgnoreCase("default"))
                 ? "merged-pack.zip" : serverName + "-merged-pack.zip";
         return prefix + stable;
     }
 
-    /** Public URL construction: prefer public-url-base; otherwise endpoint-style. */
-    private String buildPublicUrl(String key) throws Exception {
+    /** Public URL construction: presigned for private buckets, else public-url-base or endpoint-style. */
+    private String buildPublicUrl(S3Backend s3, String key) throws Exception {
         if (cfg.isPrivateAcl()) {
-            return client.getPresignedObjectUrl(GetPresignedObjectUrlArgs.builder()
-                    .method(Http.Method.GET)
-                    .bucket(cfg.bucket())
-                    .object(key)
-                    .expiry(cfg.presignHours(), TimeUnit.HOURS)
-                    .build());
+            return s3.presignGet(key, presignHours());
         }
+        return plainUrl(key);
+    }
+
+    private String plainUrl(String key) {
         if (cfg.publicUrlBase() != null && !cfg.publicUrlBase().isEmpty()) {
             String base = cfg.publicUrlBase();
             return (base.endsWith("/") ? base : base + "/") + key;
@@ -149,56 +189,74 @@ public class S3UploadProvider implements UploadProvider {
         return ep + "/" + cfg.bucket() + "/" + key;
     }
 
-    /**
-     * Deletes older content-addressed objects so only the N most-recent remain.
-     * {@code keepKey} (the one we just uploaded) is always retained.
-     */
-    private void enforceRetention(String keepKey) throws Exception {
-        String prefix = cfg.pathPrefix() == null ? "" : cfg.pathPrefix();
-        ListObjectsArgs listArgs = ListObjectsArgs.builder()
-                .bucket(cfg.bucket())
-                .prefix(prefix)
-                .recursive(false)
-                .build();
+    private int presignHours() {
+        return Math.max(1, Math.min(cfg.presignHours(), MAX_PRESIGN_HOURS));
+    }
 
-        List<Item> objects = new ArrayList<>();
-        for (Result<Item> r : client.listObjects(listArgs)) {
-            try {
-                Item item = r.get();
-                if (item.isDir()) continue;
-                // Only manage keys that look like content-addressed pack zips
-                String name = item.objectName();
-                if (!name.endsWith(".zip")) continue;
-                objects.add(item);
-            } catch (Exception e) {
-                logger.debug("[s3] list error: " + e.getMessage());
+    // ---------------------------------------------------------------------
+    // Retention
+    // ---------------------------------------------------------------------
+
+    private String scope() {
+        return cfg.endpoint() + "|" + cfg.bucket();
+    }
+
+    /**
+     * Deletes this instance's older content-addressed objects so only the N most
+     * recent remain. Never deletes {@code keepKey} (just uploaded) or the object behind
+     * the currently published URL, and never an object whose uploader metadata names
+     * another instance (it re-uploaded the same content; the key is then dropped from
+     * this instance's ledger instead).
+     */
+    private void enforceRetention(S3Backend s3, String keepKey) throws Exception {
+        Set<String> protectedKeys = new HashSet<>();
+        protectedKeys.add(keepKey);
+        String live = publishedUrl.get();
+        List<S3Ledger.Entry> uploaded = ledger.entries(scope());
+        if (live != null) {
+            for (S3Ledger.Entry e : uploaded) {
+                if (urlPointsAt(live, e.key())) protectedKeys.add(e.key());
             }
         }
-
-        if (objects.size() <= cfg.retainLatest()) return;
-
-        // Newest first
-        objects.sort(Comparator.comparing((Item i) -> {
-            ZonedDateTime mod = i.lastModified();
-            return mod == null ? ZonedDateTime.now() : mod;
-        }).reversed());
 
         int removed = 0;
-        for (int i = cfg.retainLatest(); i < objects.size(); i++) {
-            Item stale = objects.get(i);
-            if (stale.objectName().equals(keepKey)) continue;
+        for (String key : S3Ledger.selectForDeletion(uploaded, cfg.retainLatest(), protectedKeys)) {
             try {
-                client.removeObject(RemoveObjectArgs.builder()
-                        .bucket(cfg.bucket())
-                        .object(stale.objectName())
-                        .build());
-                removed++;
+                String owner = s3.uploaderOf(key);
+                if (owner == null) {
+                    ledger.forget(scope(), key); // already gone
+                } else if (!owner.equals(ledger.instanceId())) {
+                    debug.accept("[s3] " + key + " was uploaded again by another PackMerger instance; leaving it");
+                    ledger.forget(scope(), key);
+                } else {
+                    s3.remove(key);
+                    ledger.forget(scope(), key);
+                    removed++;
+                }
             } catch (Exception e) {
-                logger.debug("[s3] could not remove " + stale.objectName() + ": " + e.getMessage());
+                debug.accept("[s3] could not remove " + key + ": " + e.getMessage());
             }
         }
+        saveLedger();
         if (removed > 0) {
-            logger.upload("S3 retention: deleted " + removed + " older object(s); kept " + cfg.retainLatest());
+            info.accept("S3 retention: deleted " + removed + " older object(s) uploaded by this server; kept "
+                    + cfg.retainLatest());
+        }
+    }
+
+    /** @return {@code true} if {@code url} (plain or presigned, i.e. with a query) is the URL of {@code key} */
+    static boolean urlPointsAt(String url, String key) {
+        int query = url.indexOf('?');
+        String path = query >= 0 ? url.substring(0, query) : url;
+        return path.endsWith("/" + key);
+    }
+
+    private void saveLedger() {
+        try {
+            ledger.save();
+        } catch (Exception e) {
+            warning.accept("[s3] could not save the upload ledger (" + e.getMessage()
+                    + "); retention may skip objects uploaded in this session");
         }
     }
 }

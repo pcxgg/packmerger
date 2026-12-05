@@ -21,22 +21,23 @@ import java.util.logging.Level;
 /**
  * Bootstrap loader for PackMerger.
  *
- * <p>The shipped jar only contains this class (plus the small generated
- * {@link RuntimeDependencies} manifest) and the main plugin code. At enable
- * time, the loader downloads the runtime dependencies — most importantly the
- * MinIO SDK and its OkHttp / Jackson / BouncyCastle transitives — from Maven
- * Central into {@code plugins/PackMerger/libraries/}, verifies each
- * against its SHA-256, loads them through an isolated {@link URLClassLoader},
- * and then reflectively invokes {@code PackMergerBootstrap}'s lifecycle
- * methods.</p>
+ * <p>The shipped jar contains this class (plus the small generated
+ * {@link RuntimeDependencies} manifest) and the main plugin code. The loader runs the
+ * plugin code ({@code PackMergerBootstrap}) in an isolated {@link URLClassLoader} and
+ * reflectively invokes its lifecycle methods.</p>
  *
- * <p>The effect is a ~500 KB shipped jar instead of a ~13 MB shaded jar. Jars
- * are cached per-plugin: downloads happen once, then subsequent starts reuse
+ * <p>The runtime dependencies — the MinIO SDK and its OkHttp / Jackson / BouncyCastle
+ * transitives, about 13 MB — are needed only by the S3 upload provider. They are
+ * <em>not</em> fetched when the plugin loads: {@link #ensureRuntimeLibraries()}
+ * downloads them from Maven Central into {@code plugins/PackMerger/libraries/} the
+ * first time an S3 provider is actually used, verifies each against its SHA-256 and
+ * adds them to the isolated classloader. A server without S3 configured never contacts
+ * Maven Central, and a server that cannot reach it still loads the plugin; only the
+ * S3 provider is then unavailable.</p>
+ *
+ * <p>Jars are cached per-plugin: downloads happen once, then subsequent starts reuse
  * {@code plugins/PackMerger/libraries/} after verifying the cached file's
  * checksum still matches.</p>
- *
- * <p>Pattern ported from xInventories — identical structure so both plugins
- * have the same operational shape.</p>
  */
 public class PackMergerLoader extends JavaPlugin {
 
@@ -55,8 +56,11 @@ public class PackMergerLoader extends JavaPlugin {
     /** The resolved Bootstrap instance, held as Object since it lives in a different classloader. */
     private Object bootstrap;
 
-    /** Classloader holding all downloaded dependency jars plus the plugin jar itself. */
-    private URLClassLoader isolatedClassLoader;
+    /** Classloader holding the plugin jar and, once loaded, the downloaded dependency jars. */
+    private IsolatedURLClassLoader isolatedClassLoader;
+
+    /** Whether {@link #ensureRuntimeLibraries()} has added the dependency jars. */
+    private boolean runtimeLibrariesLoaded;
 
     @Override
     public void onLoad() {
@@ -110,26 +114,18 @@ public class PackMergerLoader extends JavaPlugin {
         }
     }
 
-    /** Downloads + verifies every runtime dep, then constructs the bootstrap inside an isolated classloader. */
+    /**
+     * Constructs the bootstrap inside an isolated classloader that holds only the
+     * plugin jar. No network access: the dependency jars are added on demand by
+     * {@link #ensureRuntimeLibraries()}.
+     */
     private void loadBootstrap() throws Exception {
-        Path librariesDir = getDataFolder().toPath().resolve("libraries");
-        Files.createDirectories(librariesDir);
-
-        getLogger().info("Resolving runtime dependencies (" + RuntimeDependencies.DEPENDENCIES.length + " artifacts)…");
-
-        List<URL> jarUrls = new ArrayList<>();
-        for (String[] dep : RuntimeDependencies.DEPENDENCIES) {
-            Path jarPath = resolveDependency(librariesDir, dep[0], dep[1], dep[2], dep[3]);
-            jarUrls.add(jarPath.toUri().toURL());
-        }
-
-        // Include the plugin jar itself so the bootstrap class + its package siblings
-        // are loaded through the same isolated classloader as the dependencies.
+        // The plugin jar itself, so the bootstrap class + its package siblings are
+        // loaded through the same isolated classloader the dependencies join later.
         URL pluginJar = getClass().getProtectionDomain().getCodeSource().getLocation();
-        jarUrls.add(pluginJar);
 
         isolatedClassLoader = new IsolatedURLClassLoader(
-                jarUrls.toArray(new URL[0]),
+                new URL[] { pluginJar },
                 getClass().getClassLoader());
 
         Class<?> bootstrapClass = isolatedClassLoader.loadClass(BOOTSTRAP_CLASS);
@@ -138,11 +134,45 @@ public class PackMergerLoader extends JavaPlugin {
     }
 
     /**
+     * Makes the runtime dependencies (the S3 SDK) available to the plugin code:
+     * downloads the missing jars, verifies all of them and adds them to the isolated
+     * classloader. Idempotent and thread-safe.
+     *
+     * <p>This can block on the network for a long time. Call it off the main thread.
+     * If a jar cannot be downloaded or verified nothing is added, the jars fetched so
+     * far stay cached, and a later call tries again.</p>
+     *
+     * @throws IOException naming the artifact that could not be resolved, and why
+     */
+    public synchronized void ensureRuntimeLibraries() throws IOException {
+        if (runtimeLibrariesLoaded) return;
+        if (isolatedClassLoader == null) throw new IOException("PackMerger is not loaded");
+
+        Path librariesDir = getDataFolder().toPath().resolve("libraries");
+        Files.createDirectories(librariesDir);
+        getLogger().info("Resolving S3 runtime libraries (" + RuntimeDependencies.DEPENDENCIES.length
+                + " artifacts) in " + librariesDir + "…");
+
+        List<URL> jarUrls = new ArrayList<>();
+        for (String[] dep : RuntimeDependencies.DEPENDENCIES) {
+            Path jarPath = resolveDependency(librariesDir, dep[0], dep[1], dep[2], dep[3]);
+            jarUrls.add(jarPath.toUri().toURL());
+        }
+        isolatedClassLoader.addJars(jarUrls);
+        runtimeLibrariesLoaded = true;
+    }
+
+    /** @return {@code true} once the runtime dependencies are on the plugin's classpath */
+    public synchronized boolean runtimeLibrariesLoaded() {
+        return runtimeLibrariesLoaded;
+    }
+
+    /**
      * Downloads (or reuses a cached copy of) one dependency jar, verifying
      * SHA-256. Tries each Maven mirror in order; failures fall through.
      */
     private Path resolveDependency(Path librariesDir, String groupId, String artifactId,
-                                   String version, String expectedSha256) throws Exception {
+                                   String version, String expectedSha256) throws IOException {
         String fileName = artifactId + "-" + version + ".jar";
         Path target = librariesDir.resolve(fileName);
 
@@ -160,6 +190,7 @@ public class PackMergerLoader extends JavaPlugin {
             String url = repo + "/" + mavenPath;
             try {
                 getLogger().info("Downloading " + fileName + "…");
+                Files.deleteIfExists(target);
                 downloadFile(url, target);
                 if (verifyChecksum(target, expectedSha256)) {
                     return target;
@@ -171,7 +202,9 @@ public class PackMergerLoader extends JavaPlugin {
                 getLogger().fine("Failed to download from " + repo + ": " + e.getMessage());
             }
         }
-        throw new RuntimeException("Failed to resolve " + fileName, lastException);
+        throw new IOException("could not download " + fileName + " from Maven Central ("
+                + (lastException == null ? "checksum mismatch"
+                : lastException.getClass().getSimpleName() + ": " + lastException.getMessage()) + ")", lastException);
     }
 
     private void downloadFile(String urlString, Path target) throws IOException {
@@ -276,6 +309,11 @@ public class PackMergerLoader extends JavaPlugin {
 
         IsolatedURLClassLoader(URL[] urls, ClassLoader parent) {
             super(urls, parent);
+        }
+
+        /** Adds dependency jars after construction (the on-demand runtime libraries). */
+        void addJars(List<URL> jars) {
+            for (URL jar : jars) addURL(jar);
         }
 
         @Override

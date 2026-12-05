@@ -43,7 +43,7 @@ A Paper plugin that merges multiple Minecraft resource packs into a single pack,
 - **Copy the merged pack elsewhere** — `merge.output-copy-to` drops a copy of every merged zip into folders you choose
 - **`/pm verbose on|off`** — toggle debug logging at runtime; the choice is saved to `config.yml`
 - **Brigadier commands** — full tab completion via Paper's command API
-- **Lean jar + runtime dep loader** — the shipped jar is ~360 KB; MinIO and its S3-SDK transitive closure are downloaded from Maven Central on first enable into `plugins/PackMerger/libraries/` and verified against SHA-256. Cached across restarts.
+- **Lean jar + on-demand S3 SDK** — the shipped jar is ~360 KB. MinIO and its S3-SDK transitive closure are downloaded from Maven Central only when an S3 provider is configured, off the main thread, into `plugins/PackMerger/libraries/`, and verified against SHA-256. Cached across restarts. Without S3 configured Maven Central is never contacted; if the download fails, only S3 uploads fail (with the reason) and the plugin keeps working.
 - **Update check** — polls `versions.json` in the repo on enable and surfaces new releases in the console and to admins on join. Advisory only; the plugin never auto-downloads.
 
 ## Requirements
@@ -497,12 +497,16 @@ upload:
     public-url-base: "https://packs.example.com"    # CDN in front of the bucket
     key-strategy: "content-addressed"                # <sha1>.zip, clients cache cleanly
     retention:
-      keep-latest: 5                                  # old keys pruned after each upload
+      keep-latest: 5                                  # this server's old keys pruned after each upload
 ```
 
+Retention only deletes objects this server uploaded itself (recorded in
+`cache/s3-uploads.json`), never the object behind the pack players are currently
+offered, so several servers can share one bucket and prefix.
+
 Private buckets: set `acl: "private"` and the provider returns a short-lived
-presigned URL instead. The JAR ships MinIO's SDK shaded and relocated, so it
-coexists with other plugins that bundle OkHttp or Jackson.
+presigned URL instead. The MinIO SDK is loaded in PackMerger's own isolated
+classloader, so it coexists with other plugins that bundle OkHttp or Jackson.
 
 ### Bedrock / Geyser Conversion (experimental)
 

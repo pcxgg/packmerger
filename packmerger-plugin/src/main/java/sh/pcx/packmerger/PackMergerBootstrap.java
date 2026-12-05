@@ -122,6 +122,9 @@ public class PackMergerBootstrap implements PackMergerApi {
     /** Providers from {@code upload.fallback}, created on first use; cleared on re-init. */
     private final Map<String, UploadProvider> fallbackProviders = new ConcurrentHashMap<>();
 
+    /** This instance's S3 uploads, for retention; loaded on first use. */
+    private sh.pcx.packmerger.upload.S3Ledger s3Ledger;
+
     /** How the live pack was published (provider, fallback notes); {@code null} before the first publish. */
     private volatile UploadChain.Outcome lastUploadOutcome;
 
@@ -398,7 +401,7 @@ public class PackMergerBootstrap implements PackMergerApi {
             case "polymath" -> new PolymathUploadProvider(this);
             case "s3" -> {
                 try {
-                    yield new S3UploadProvider(this);
+                    yield newS3Provider();
                 } catch (Exception e) {
                     logger.error("S3 upload provider failed to initialize: " + e.getMessage()
                             + ". Falling back to self-host.");
@@ -420,6 +423,34 @@ public class PackMergerBootstrap implements PackMergerApi {
             }
         };
         uploadProviderName = nameOf(uploadProvider);
+    }
+
+    /**
+     * Creates the S3 provider. Its settings are checked here; the SDK it needs is
+     * downloaded and loaded off the main thread, right away in the background and at
+     * the latest by the first upload. If that fails, only S3 uploads fail.
+     *
+     * @throws IllegalStateException if endpoint, bucket or credentials are missing
+     */
+    private S3UploadProvider newS3Provider() {
+        ConfigManager.S3Config cfg = configManager.getS3Config();
+        S3UploadProvider provider = new S3UploadProvider(cfg, configManager.getServerName(), () -> {
+            if (loader instanceof sh.pcx.packmerger.loader.PackMergerLoader runtime) {
+                runtime.ensureRuntimeLibraries();
+            }
+            return sh.pcx.packmerger.upload.S3Backends.minio(cfg);
+        }, s3Ledger(), this::getCurrentPackUrl, logger::upload, logger::warning, logger::debug);
+        CompletableFuture.runAsync(provider::prepare);
+        return provider;
+    }
+
+    /** The record of this instance's S3 uploads ({@code cache/s3-uploads.json}), loaded once. */
+    private synchronized sh.pcx.packmerger.upload.S3Ledger s3Ledger() {
+        if (s3Ledger == null) {
+            s3Ledger = sh.pcx.packmerger.upload.S3Ledger.load(
+                    new File(getCacheFolder(), "s3-uploads.json").toPath());
+        }
+        return s3Ledger;
     }
 
     private static String nameOf(UploadProvider provider) {
@@ -451,7 +482,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         UploadProvider created = switch (name) {
             case "s3" -> {
                 try {
-                    yield new S3UploadProvider(this);
+                    yield newS3Provider();
                 } catch (Exception e) {
                     logger.debug("Fallback provider s3 is not configured: " + e.getMessage());
                     yield null;

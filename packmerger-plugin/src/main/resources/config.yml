@@ -611,7 +611,11 @@ upload:
     presign-duration-hours: 24
 
     # Retention policy for content-addressed keys. After each successful upload,
-    # list objects under <path-prefix> and delete anything beyond the latest N.
+    # delete the objects THIS server uploaded beyond its latest N. Objects other
+    # servers (or anything else) put in the bucket are never touched, and neither
+    # is the object behind the pack currently offered to players. The list of
+    # uploads is kept in cache/s3-uploads.json; objects uploaded before 1.3.1 are
+    # not in it and are left for you to clean up.
     # Set to 0 to disable (unbounded growth).
     retention:
       keep-latest: 5

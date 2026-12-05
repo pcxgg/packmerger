@@ -1,0 +1,198 @@
+package sh.pcx.packmerger.upload;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+import sh.pcx.packmerger.config.ConfigManager;
+
+import java.io.File;
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+/**
+ * Runs against an in-memory {@link S3Backend}. The test classpath has no MinIO SDK, so
+ * these tests also show that the provider loads and works without it.
+ */
+class S3UploadProviderTest {
+
+    @TempDir
+    Path dir;
+
+    /** In-memory bucket: key -> uploader instance id ("" for objects without one). */
+    static final class FakeBackend implements S3Backend {
+        final Map<String, String> objects = new LinkedHashMap<>();
+        final List<String> uploads = new ArrayList<>();
+        final List<String> removed = new ArrayList<>();
+        int signatures;
+
+        @Override
+        public synchronized void upload(File file, String key, String cacheControl, String acl, String instanceId) {
+            uploads.add(key);
+            objects.put(key, instanceId);
+        }
+
+        @Override
+        public synchronized String presignGet(String key, int hours) {
+            return "https://s3.example/bucket/" + key + "?X-Amz-Expires=" + (hours * 3600) + "&sig=" + (++signatures);
+        }
+
+        @Override
+        public synchronized String uploaderOf(String key) {
+            return objects.get(key);
+        }
+
+        @Override
+        public synchronized void remove(String key) {
+            removed.add(key);
+            objects.remove(key);
+        }
+    }
+
+    static ConfigManager.S3Config cfg(String acl, String strategy, int presignHours, int keep) {
+        return new ConfigManager.S3Config("https://s3.example", "us-east-1", "bucket", "k", "s",
+                "", "", acl, "public, max-age=60", strategy, presignHours, keep);
+    }
+
+    private final AtomicReference<String> published = new AtomicReference<>();
+    private final List<String> warnings = new ArrayList<>();
+
+    private S3UploadProvider provider(ConfigManager.S3Config cfg, S3Ledger ledger, S3UploadProvider.BackendFactory f) {
+        return new S3UploadProvider(cfg, "lobby", f, ledger, published::get, m -> {}, warnings::add, m -> {});
+    }
+
+    private File pack() throws IOException {
+        Path p = dir.resolve("pack.zip");
+        if (!Files.exists(p)) Files.write(p, new byte[] {1, 2, 3});
+        return p.toFile();
+    }
+
+    private static String sha(int n) {
+        return String.format("%040x", n);
+    }
+
+    @Test
+    void rejectsMissingSettingsWithoutTouchingTheSdk() {
+        AtomicInteger created = new AtomicInteger();
+        ConfigManager.S3Config noBucket = new ConfigManager.S3Config("https://s3.example", "r", "", "k", "s",
+                "", "", "public-read", "", "content-addressed", 24, 5);
+        assertThrows(IllegalStateException.class, () -> provider(noBucket, S3Ledger.load(dir.resolve("l.json")),
+                () -> { created.incrementAndGet(); return new FakeBackend(); }));
+        assertEquals(0, created.get());
+    }
+
+    @Test
+    void backendIsCreatedLazilyAndAFailureIsRetriedByTheNextUpload() throws Exception {
+        AtomicInteger attempts = new AtomicInteger();
+        FakeBackend backend = new FakeBackend();
+        S3UploadProvider p = provider(cfg("public-read", "content-addressed", 24, 0),
+                S3Ledger.load(dir.resolve("l.json")), () -> {
+                    if (attempts.incrementAndGet() == 1) throw new IOException("could not download minio-8.jar");
+                    return backend;
+                });
+        assertEquals(0, attempts.get(), "constructing the provider must not load the SDK");
+
+        p.prepare(); // fails: logged, not thrown
+        assertEquals(1, warnings.size());
+        assertTrue(warnings.get(0).contains("could not download minio-8.jar"), warnings.get(0));
+
+        String url = p.upload(pack(), sha(1));
+        assertEquals("https://s3.example/bucket/" + sha(1) + ".zip", url);
+        assertEquals(2, attempts.get());
+        p.upload(pack(), sha(2));
+        assertEquals(2, attempts.get(), "the backend is created once");
+    }
+
+    @Test
+    void factoryFailureFailsOnlyTheUploadWithTheReason() throws Exception {
+        S3UploadProvider p = provider(cfg("public-read", "content-addressed", 24, 0),
+                S3Ledger.load(dir.resolve("l.json")), () -> { throw new IOException("no route to Maven Central"); });
+        Exception e = assertThrows(IllegalStateException.class, () -> p.upload(pack(), sha(1)));
+        assertTrue(e.getMessage().contains("no route to Maven Central"), e.getMessage());
+    }
+
+    @Test
+    void retentionDeletesOnlyThisInstancesOlderUploads() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        bucket.objects.put("other-server.zip", "another-instance");
+        bucket.objects.put("unrelated.zip", "");
+        S3Ledger ledger = S3Ledger.load(dir.resolve("l.json"));
+        S3UploadProvider p = provider(cfg("public-read", "content-addressed", 24, 2), ledger, () -> bucket);
+
+        for (int i = 1; i <= 4; i++) {
+            p.upload(pack(), sha(i));
+            Thread.sleep(2); // distinct upload times
+        }
+        assertEquals(List.of(sha(1) + ".zip", sha(2) + ".zip"), bucket.removed);
+        assertTrue(bucket.objects.containsKey("other-server.zip"));
+        assertTrue(bucket.objects.containsKey("unrelated.zip"));
+        assertTrue(bucket.objects.containsKey(sha(3) + ".zip"));
+        assertTrue(bucket.objects.containsKey(sha(4) + ".zip"));
+        assertEquals(2, ledger.entries("https://s3.example|bucket").size());
+        assertTrue(Files.isRegularFile(dir.resolve("l.json")), "the ledger is saved");
+    }
+
+    @Test
+    void retentionNeverDeletesThePublishedObject() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = provider(cfg("private", "content-addressed", 24, 1),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        published.set(p.upload(pack(), sha(1)));   // live, presigned
+        Thread.sleep(2);
+        p.upload(pack(), sha(2));                  // not published (e.g. failed validation later)
+        Thread.sleep(2);
+        p.upload(pack(), sha(3));
+        assertFalse(bucket.removed.contains(sha(1) + ".zip"), "the published object survives");
+        assertTrue(bucket.removed.contains(sha(2) + ".zip"));
+    }
+
+    @Test
+    void retentionLeavesAKeyAnotherInstanceUploadedAgain() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3Ledger ledger = S3Ledger.load(dir.resolve("l.json"));
+        S3UploadProvider p = provider(cfg("public-read", "content-addressed", 24, 1), ledger, () -> bucket);
+        p.upload(pack(), sha(1));
+        bucket.objects.put(sha(1) + ".zip", "another-instance"); // same content, re-uploaded elsewhere
+        Thread.sleep(2);
+        p.upload(pack(), sha(2));
+        assertTrue(bucket.removed.isEmpty());
+        assertTrue(bucket.objects.containsKey(sha(1) + ".zip"));
+        assertEquals(List.of(sha(2) + ".zip"),
+                ledger.entries("https://s3.example|bucket").stream().map(S3Ledger.Entry::key).toList(),
+                "the key is no longer this instance's to delete");
+    }
+
+    @Test
+    void stableKeysAreNeverDeleted() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = provider(cfg("public-read", "stable", 24, 1), S3Ledger.load(dir.resolve("l.json")),
+                () -> bucket);
+        assertEquals("https://s3.example/bucket/lobby-merged-pack.zip", p.upload(pack(), sha(1)));
+        p.upload(pack(), sha(2));
+        assertTrue(bucket.removed.isEmpty());
+    }
+
+    @Test
+    void presignLifetimeIsCappedAtSevenDays() throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = provider(cfg("private", "content-addressed", 24 * 30, 0),
+                S3Ledger.load(dir.resolve("l.json")), () -> bucket);
+        assertTrue(p.upload(pack(), sha(1)).contains("X-Amz-Expires=" + (7 * 24 * 3600)));
+        assertEquals(1, warnings.size());
+    }
+
+    @Test
+    void urlPointsAtMatchesPlainAndPresignedUrls() {
+        assertTrue(S3UploadProvider.urlPointsAt("https://cdn.example/packs/abc.zip", "packs/abc.zip"));
+        assertTrue(S3UploadProvider.urlPointsAt("https://s3.example/b/abc.zip?X-Amz-Signature=1", "abc.zip"));
+        assertFalse(S3UploadProvider.urlPointsAt("https://s3.example/b/xabc.zip", "abc.zip"));
+        assertFalse(S3UploadProvider.urlPointsAt("https://s3.example/b/abc.zip.bak", "abc.zip"));
+    }
+}
