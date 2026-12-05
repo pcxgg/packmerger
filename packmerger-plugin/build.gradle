@@ -178,6 +178,32 @@ def e2eFixtures = file('src/test/e2e/fixtures')
 def e2eTestFiles = findProperty('testFiles')?.toString()
 def e2eTestNames = findProperty('testNames')?.toString()
 def e2eMergeDelay = (e2eTestNames == null && (e2eTestFiles == null || e2eTestFiles.contains('distribution'))) ? 30 : 0
+// Stages fixtures/** (PackMerger config.yml + fixture packs, bStats opt-out) into
+// plugins/ before every server start. The self-host port in the staged config.yml
+// follows httpPort, and the specs read it from e2e-ports.json.
+def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay ->
+    fileTree(e2eFixtures).visit { details ->
+        if (!details.directory) {
+            if (details.relativePath.pathString == 'PackMerger/config.yml') {
+                files.file("plugins/PackMerger/config.yml",
+                    details.file.getText('UTF-8')
+                        .replace('port: 28567', "port: ${httpPort}")
+                        .replace('merge-delay-seconds: 30', "merge-delay-seconds: ${mergeDelay}"))
+            } else {
+                files.file("plugins/${details.relativePath.pathString}", details.file)
+            }
+        }
+    }
+    files.file('plugins/PmApiTest.jar', e2eApiTestJar.get().archiveFile.get().asFile)
+    files.file('plugins/FakeItemsAdder.jar', e2eFakeItemsAdderJar.get().archiveFile.get().asFile)
+    files.file('plugins/PackMerger/e2e-ports.json',
+        groovy.json.JsonOutput.toJson([httpPort: httpPort, serverPort: serverPort]))
+}
+// Paper 1.21.x smoke environment: the oldest supported line, run on demand with
+// ./gradlew :packmerger-plugin:plugwrightTestPaper1214 (only smoke.spec.ts; not in the matrix).
+def smokePort = (findProperty('e2eSmokePort') ?: '25570') as int
+def smokeRconPort = (findProperty('e2eSmokeRconPort') ?: '25580') as int
+def smokeHttpPort = (findProperty('e2eSmokeHttpPort') ?: '28570') as int
 plugwright {
     testsDir.set(file('src/test/e2e'))
     environments { envs ->
@@ -190,27 +216,19 @@ plugwright {
             spec.port.set(e2ePort)
             spec.rconPort.set(e2eRconPort)
             spec.jvmArgs.set(['-Xmx2G'])
-            // Stage fixtures/** (PackMerger config.yml + fixture packs, bStats opt-out)
-            // into plugins/ before every server start. The self-host port in the staged
-            // config.yml follows e2eHttpPort, and the specs read it from e2e-ports.json.
-            spec.writeFiles { files ->
-                fileTree(e2eFixtures).visit { details ->
-                    if (!details.directory) {
-                        if (details.relativePath.pathString == 'PackMerger/config.yml') {
-                            files.file("plugins/PackMerger/config.yml",
-                                details.file.getText('UTF-8')
-                                    .replace('port: 28567', "port: ${e2eHttpPort}")
-                                    .replace('merge-delay-seconds: 30', "merge-delay-seconds: ${e2eMergeDelay}"))
-                        } else {
-                            files.file("plugins/${details.relativePath.pathString}", details.file)
-                        }
-                    }
-                }
-                files.file('plugins/PmApiTest.jar', e2eApiTestJar.get().archiveFile.get().asFile)
-                files.file('plugins/FakeItemsAdder.jar', e2eFakeItemsAdderJar.get().archiveFile.get().asFile)
-                files.file('plugins/PackMerger/e2e-ports.json',
-                    groovy.json.JsonOutput.toJson([httpPort: e2eHttpPort, serverPort: e2ePort]))
-            }
+            spec.writeFiles { files -> stageE2eFiles(files, e2ePort, e2eHttpPort, e2eMergeDelay) }
+        }
+        envs.create('paper1214', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
+            spec.minecraftVersion.set('1.21.4')
+            spec.includeInMatrix.set(false)
+            spec.acceptEula.set(true)
+            spec.port.set(smokePort)
+            spec.rconPort.set(smokeRconPort)
+            spec.jvmArgs.set(['-Xmx2G'])
+            spec.writeFiles { files -> stageE2eFiles(files, smokePort, smokeHttpPort, 0) }
         }
     }
+}
+tasks.matching { it.name == 'plugwrightTestPaper1214' }.configureEach {
+    testFiles.set('smoke')
 }
