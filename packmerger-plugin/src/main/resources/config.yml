@@ -540,9 +540,10 @@ upload:
     verify: true
 
     # Maximum number of concurrent pack downloads allowed at the same time.
-    # When the limit is reached, additional download requests get a 429 (Too Many
-    # Requests) response until a slot opens up. This prevents the server from being
-    # overwhelmed during mass player joins.
+    # When the limit is reached, further downloads wait (up to 30 seconds) for a
+    # slot to open, so a mass join queues instead of failing; only then do they get
+    # a 429 (Too Many Requests) response. A download whose client stops reading for
+    # 30 seconds is closed, so stalled clients cannot hold a slot.
     #
     # Set to 0 for unlimited concurrent downloads (not recommended for large servers).
     #

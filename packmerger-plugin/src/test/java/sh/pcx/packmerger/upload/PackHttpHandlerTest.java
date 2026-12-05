@@ -244,4 +244,69 @@ class PackHttpHandlerTest {
         assertArrayEquals(content, send("GET", "/pack").body());
         assertArrayEquals(new byte[] {7, 7, 7}, send("GET", "/pack?pm-verify=tok").body());
     }
+
+    private void useHandler(Duration slotWait, Duration stall, java.util.concurrent.ScheduledExecutorService watchdog) {
+        server.removeContext("/");
+        server.createContext("/", new PackHttpHandler(q -> served.get(), limiter::get, () -> Set.of("/pack"),
+                slotWait, stall, watchdog));
+    }
+
+    @Test
+    void downloadWaitsForAFreeSlotInsteadOfBeingRefused() throws Exception {
+        useHandler(Duration.ofSeconds(5), Duration.ZERO, null);
+        Semaphore permits = new Semaphore(0);
+        limiter.set(permits);
+        Thread releaser = new Thread(() -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException ignored) { }
+            permits.release();
+        });
+        releaser.start();
+        HttpResponse<byte[]> r = send("GET", "/pack");
+        assertEquals(200, r.statusCode());
+        assertArrayEquals(content, r.body());
+        releaser.join();
+        assertEquals(1, permits.availablePermits());
+    }
+
+    @Test
+    void noSlotWithinTheWaitGives429WithRetryAfter() throws Exception {
+        useHandler(Duration.ofMillis(200), Duration.ZERO, null);
+        limiter.set(new Semaphore(0));
+        HttpResponse<byte[]> r = send("GET", "/pack");
+        assertEquals(429, r.statusCode());
+        assertTrue(r.headers().firstValue("Retry-After").isPresent());
+    }
+
+    @Test
+    void stalledClientIsDisconnectedAndItsSlotFreed() throws Exception {
+        byte[] big = new byte[64 * 1024 * 1024];
+        File bigFile = dir.resolve("big.zip").toFile();
+        Files.write(bigFile.toPath(), big);
+        served.set(new ServedPack(bigFile, SHA));
+        Semaphore permits = new Semaphore(1);
+        limiter.set(permits);
+        java.util.concurrent.ScheduledExecutorService watchdog =
+                java.util.concurrent.Executors.newSingleThreadScheduledExecutor();
+        try {
+            useHandler(Duration.ZERO, Duration.ofMillis(500), watchdog);
+            try (java.net.Socket socket = new java.net.Socket()) {
+                socket.setReceiveBufferSize(4096);
+                socket.connect(server.getAddress());
+                socket.getOutputStream().write(("GET /pack HTTP/1.1\r\nHost: x\r\n\r\n")
+                        .getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+                socket.getOutputStream().flush();
+                // Never read: the server's write blocks once the socket buffers are full.
+                long deadline = System.nanoTime() + Duration.ofSeconds(15).toNanos();
+                Thread.sleep(200);
+                while (permits.availablePermits() == 0 && System.nanoTime() < deadline) {
+                    Thread.sleep(50);
+                }
+                assertEquals(1, permits.availablePermits(), "stalled download released its slot");
+            }
+        } finally {
+            watchdog.shutdownNow();
+        }
+    }
 }

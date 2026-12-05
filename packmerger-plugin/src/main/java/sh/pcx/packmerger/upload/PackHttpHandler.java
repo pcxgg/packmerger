@@ -12,8 +12,14 @@ import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.StandardOpenOption;
+import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -28,8 +34,12 @@ import java.util.function.Supplier;
  *   <li>Strong ETag ({@code "<sha1>"}), {@code If-None-Match} answered with 304.</li>
  *   <li>A single byte range ({@code Range: bytes=a-b}, {@code a-}, {@code -n}) answered with
  *       206, unsatisfiable ranges with 416, honouring {@code If-Range}.</li>
- *   <li>Body-bearing responses take a permit from the download limiter (429 when none is
- *       free); HEAD and 304 are cheap and don't.</li>
+ *   <li>Body-bearing responses take a permit from the download limiter. A request that finds
+ *       none free waits up to {@code slotWait} for one (a join wave queues instead of being
+ *       refused) and only then gets 429 with {@code Retry-After}; HEAD and 304 are cheap and
+ *       don't take a permit.</li>
+ *   <li>A download whose client stops reading for {@code stallTimeout} is closed, so a stalled
+ *       or malicious client cannot hold a download slot and a server thread forever.</li>
  *   <li>The file is opened once at the start of the request and streamed from that open
  *       channel, so publishing a new pack (and deleting an old snapshot) mid-download
  *       cannot break or corrupt an in-flight transfer.</li>
@@ -43,8 +53,13 @@ public final class PackHttpHandler implements HttpHandler {
     private final Function<String, ServedPack> current;
     private final Supplier<Semaphore> limiter;
     private final Supplier<Set<String>> paths;
+    private final Duration slotWait;
+    private final Duration stallTimeout;
+    private final ScheduledExecutorService watchdog;
 
     /**
+     * A handler that refuses at once when no download slot is free and has no stall timeout.
+     *
      * @param current returns the pack to serve for a request's raw query string (which may be
      *                {@code null}); {@code null} = none yet, 503
      * @param limiter supplies the download limiter ({@code null} = unlimited)
@@ -52,9 +67,24 @@ public final class PackHttpHandler implements HttpHandler {
      */
     public PackHttpHandler(Function<String, ServedPack> current, Supplier<Semaphore> limiter,
                            Supplier<Set<String>> paths) {
+        this(current, limiter, paths, Duration.ZERO, Duration.ZERO, null);
+    }
+
+    /**
+     * @param slotWait     how long a download waits for a free slot before 429
+     * @param stallTimeout how long a download may make no progress before it is closed
+     *                     ({@link Duration#ZERO} or no {@code watchdog}: never)
+     * @param watchdog     runs the stall checks; owned (and shut down) by the caller
+     */
+    public PackHttpHandler(Function<String, ServedPack> current, Supplier<Semaphore> limiter,
+                           Supplier<Set<String>> paths, Duration slotWait, Duration stallTimeout,
+                           ScheduledExecutorService watchdog) {
         this.current = current;
         this.limiter = limiter;
         this.paths = paths;
+        this.slotWait = slotWait == null ? Duration.ZERO : slotWait;
+        this.stallTimeout = stallTimeout == null ? Duration.ZERO : stallTimeout;
+        this.watchdog = watchdog;
     }
 
     @Override
@@ -140,15 +170,19 @@ public final class PackHttpHandler implements HttpHandler {
             // Capture the limiter so a reconfigure mid-download releases the permit on the
             // semaphore it came from.
             Semaphore permits = limiter.get();
-            if (permits != null && !permits.tryAcquire()) {
+            if (permits != null && !acquire(permits)) {
                 h.remove("Content-Range");
                 h.remove("Content-Disposition");
+                h.set("Retry-After", "5");
                 sendText(exchange, 429, "Too many concurrent downloads, try again later");
                 return;
             }
+            ScheduledFuture<?> guard = null;
             try {
                 exchange.sendResponseHeaders(status, length);
                 if (length == 0) return;
+                AtomicLong lastProgress = new AtomicLong(System.nanoTime());
+                guard = watchStalls(exchange, lastProgress);
                 try (OutputStream os = exchange.getResponseBody()) {
                     ByteBuffer buffer = ByteBuffer.allocate(16384);
                     long position = start;
@@ -159,13 +193,50 @@ public final class PackHttpHandler implements HttpHandler {
                         int read = ch.read(buffer, position);
                         if (read < 0) break;
                         os.write(buffer.array(), 0, read);
+                        lastProgress.set(System.nanoTime());
                         position += read;
                         remaining -= read;
                     }
                 }
             } finally {
+                if (guard != null) guard.cancel(false);
                 if (permits != null) permits.release();
             }
+        }
+    }
+
+    /** Takes a download slot, waiting up to {@link #slotWait} for one. */
+    private boolean acquire(Semaphore permits) {
+        if (permits.tryAcquire()) return true;
+        if (slotWait.isZero() || slotWait.isNegative()) return false;
+        try {
+            return permits.tryAcquire(slotWait.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    /**
+     * Closes the exchange when nothing was written for {@link #stallTimeout}: closing it
+     * closes the connection, which ends a write blocked on a client that stopped reading.
+     */
+    private ScheduledFuture<?> watchStalls(HttpExchange exchange, AtomicLong lastProgress) {
+        if (watchdog == null || stallTimeout.isZero() || stallTimeout.isNegative()) return null;
+        long stallNanos = stallTimeout.toNanos();
+        long period = Math.max(100, stallTimeout.toMillis() / 4);
+        AtomicReference<ScheduledFuture<?>> self = new AtomicReference<>();
+        try {
+            ScheduledFuture<?> f = watchdog.scheduleAtFixedRate(() -> {
+                if (System.nanoTime() - lastProgress.get() < stallNanos) return;
+                ScheduledFuture<?> me = self.get();
+                if (me != null) me.cancel(false);
+                exchange.close();
+            }, period, period, TimeUnit.MILLISECONDS);
+            self.set(f);
+            return f;
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            return null; // shutting down
         }
     }
 

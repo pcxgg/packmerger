@@ -18,9 +18,14 @@ import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
+import java.util.concurrent.ThreadFactory;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -69,7 +74,19 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
     private volatile HttpServer server;
 
     /** Request threads; shut down with the server so reloads don't leak threads. */
-    private ExecutorService executor;
+    private ThreadPoolExecutor executor;
+
+    /** Runs the stall checks of in-flight downloads. */
+    private ScheduledExecutorService watchdog;
+
+    /** How long a download waits for a free slot (rate-limit) before it gets 429. */
+    static final Duration SLOT_WAIT = Duration.ofSeconds(30);
+
+    /** A download that makes no progress for this long is closed. */
+    static final Duration STALL_TIMEOUT = Duration.ofSeconds(30);
+
+    /** Threads beyond the download slots, for HEAD/304/verification requests. */
+    private static final int SPARE_THREADS = 16;
 
     /** Port the HTTP server was bound to (or attempted), used to decide whether a reload can reuse it. */
     private volatile int boundPort = -1;
@@ -131,11 +148,19 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
 
         try {
             HttpServer http = HttpServer.create(new InetSocketAddress(port), 0);
-            http.createContext("/", new PackHttpHandler(this::packFor, () -> rateLimiter, () -> paths));
-            executor = Executors.newFixedThreadPool(Math.max(4, Runtime.getRuntime().availableProcessors()));
-            http.setExecutor(executor);
+            ScheduledExecutorService stallWatch = Executors.newSingleThreadScheduledExecutor(
+                    daemonThreads("PackMerger-HTTP-watchdog"));
+            http.createContext("/", new PackHttpHandler(this::packFor, () -> rateLimiter, () -> paths,
+                    SLOT_WAIT, STALL_TIMEOUT, stallWatch));
+            int threads = poolSize(config.getSelfHostRateLimit());
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS,
+                    new LinkedBlockingQueue<>(), daemonThreads("PackMerger-HTTP"));
+            pool.allowCoreThreadTimeOut(true);
+            http.setExecutor(pool);
             http.start();
             server = http;
+            executor = pool;
+            watchdog = stallWatch;
             logger.upload("Self-host HTTP server started on port " + port
                     + (portInfo.derived() ? " (Minecraft port + 1)" : ""));
         } catch (IOException e) {
@@ -162,6 +187,18 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
     private void applySettings(ConfigManager config) {
         int rateLimit = config.getSelfHostRateLimit();
         rateLimiter = rateLimit > 0 ? new Semaphore(rateLimit) : null;
+        ThreadPoolExecutor pool = executor;
+        if (pool != null) {
+            int threads = poolSize(rateLimit);
+            // Grow the maximum first: core may never exceed it.
+            if (threads > pool.getMaximumPoolSize()) {
+                pool.setMaximumPoolSize(threads);
+                pool.setCorePoolSize(threads);
+            } else {
+                pool.setCorePoolSize(threads);
+                pool.setMaximumPoolSize(threads);
+            }
+        }
         Set<String> p = new LinkedHashSet<>();
         p.add(SelfHostAddress.PACK_PATH);
         String publicUrl = config.getSelfHostPublicUrl();
@@ -212,6 +249,25 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
     }
 
     /**
+     * Server threads: one per download slot plus spares, so requests waiting for a slot
+     * never starve the cheap ones. Idle threads time out. Unlimited downloads get a pool
+     * sized from the CPU count; further requests queue.
+     */
+    static int poolSize(int rateLimit) {
+        if (rateLimit > 0) return rateLimit + SPARE_THREADS;
+        return Math.max(32, Runtime.getRuntime().availableProcessors() * 4);
+    }
+
+    private static ThreadFactory daemonThreads(String name) {
+        AtomicInteger n = new AtomicInteger();
+        return r -> {
+            Thread t = new Thread(r, name + "-" + n.incrementAndGet());
+            t.setDaemon(true);
+            return t;
+        };
+    }
+
+    /**
      * Stops the HTTP server with a 2-second grace period for in-flight requests.
      * Safe to call multiple times.
      */
@@ -221,6 +277,9 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
             server = null;
             http.stop(2); // 2-second grace period for in-flight downloads
             if (executor != null) executor.shutdown();
+            if (watchdog != null) watchdog.shutdownNow();
+            executor = null;
+            watchdog = null;
             logger.upload("Self-host HTTP server stopped");
         }
     }
