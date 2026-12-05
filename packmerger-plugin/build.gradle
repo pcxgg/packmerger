@@ -265,7 +265,9 @@ def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay ->
 //       (-Pe2ePaperVersion=1.21.11 runs the same environment on another Paper release)
 //   ./gradlew :packmerger-plugin:plugwrightTestFolia       Folia 26.3 (-Pe2eFoliaVersion=1.21.4 for another)
 //   ./gradlew :packmerger-plugin:plugwrightTestSpigot      Spigot 26.3 (built with BuildTools on
-//       first use, ~3 min, cached under generated/spigot-buildtools; or -PspigotJar=<server jar>)
+//       first use, ~3 min, cached under generated/spigot-buildtools; or -PspigotJar=<server jar>;
+//       -Pe2eSpigotVersion=1.21.11 for another release, which BuildTools must be able to build
+//       with the running JDK)
 def smokePort = (findProperty('e2eSmokePort') ?: '25570') as int
 def smokeRconPort = (findProperty('e2eSmokeRconPort') ?: '25580') as int
 def smokeHttpPort = (findProperty('e2eSmokeHttpPort') ?: '28570') as int
@@ -277,7 +279,7 @@ def foliaVersion = (findProperty('e2eFoliaVersion') ?: '26.3').toString()
 def spigotPort = (findProperty('e2eSpigotPort') ?: '25586') as int
 def spigotRconPort = (findProperty('e2eSpigotRconPort') ?: '25596') as int
 def spigotHttpPort = (findProperty('e2eSpigotHttpPort') ?: '28586') as int
-def spigotVersion = '26.3'
+def spigotVersion = (findProperty('e2eSpigotVersion') ?: '26.3').toString()
 plugwright {
     testsDir.set(file('src/test/e2e'))
     environments { envs ->
