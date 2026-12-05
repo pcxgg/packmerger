@@ -102,6 +102,36 @@ class PluginPackAdapterTest {
     }
 
     @Test
+    void builtIns_betterModelMythicCrucibleCraftEngine(@TempDir File plugins) throws IOException {
+        Map<String, PluginPackAdapter> byAlias = new HashMap<>();
+        for (PluginPackAdapter a : PluginPackAdapter.builtIns()) byAlias.put(a.alias(), a);
+
+        assertEquals("BetterModel", byAlias.get("bettermodel").pluginName());
+        assertEquals(List.of("BetterModel/build.zip", "BetterModel/build"),
+                byAlias.get("bettermodel").candidatePaths());
+        assertEquals("MythicCrucible", byAlias.get("mythiccrucible").pluginName());
+        assertTrue(byAlias.get("mythiccrucible").candidatePaths().stream().allMatch(p -> p.startsWith("MythicMobs/")),
+                "Crucible writes its pack under MythicMobs/");
+        assertEquals("CraftEngine", byAlias.get("craftengine").pluginName());
+        assertEquals("CraftEngine/generated/resource_pack.zip", firstCandidate(byAlias.get("craftengine")).path());
+        for (String alias : List.of("bettermodel", "mythiccrucible", "craftengine")) {
+            assertFalse(byAlias.get(alias).isRemote(), alias);
+            assertFalse(firstCandidate(byAlias.get(alias)).cluster(), alias + " writes a single pack");
+        }
+
+        // BetterModel with pack-type: folder (no zip) still resolves, to the folder.
+        File folder = new File(plugins, "BetterModel/build");
+        assertTrue(folder.mkdirs());
+        assertEquals(folder.getAbsolutePath(),
+                byAlias.get("bettermodel").resolve(plugins).get(0).file().getAbsolutePath());
+        // The zip wins when both exist.
+        File zip = new File(plugins, "BetterModel/build.zip");
+        Files.writeString(zip.toPath(), "z");
+        assertEquals(zip.getAbsolutePath(),
+                byAlias.get("bettermodel").resolve(plugins).get(0).file().getAbsolutePath());
+    }
+
+    @Test
     void builtIns_dropTheBrokenFallbacks() {
         Map<String, PluginPackAdapter> byAlias = new HashMap<>();
         for (PluginPackAdapter a : PluginPackAdapter.builtIns()) byAlias.put(a.alias(), a);

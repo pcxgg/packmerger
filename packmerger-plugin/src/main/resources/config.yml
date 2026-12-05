@@ -122,8 +122,17 @@ remote-packs:
 #   infinitevehicles    InfiniteVehicles    InfiniteVehicles/InfiniteModelPack.zip
 #   megablocksurvivors  MegaBlockSurvivors  MegaBlockSurvivors/resourcepack or /resource_pack
 #   resurrectionchest   ResurrectionChest   ResurrectionChest/resource_pack [cluster]
+#   bettermodel         BetterModel         BetterModel/build.zip (or the build folder)
+#   mythiccrucible      MythicCrucible      MythicMobs/resource-pack.zip, MythicMobs/resourcepack.zip
+#                                           or the MythicMobs/resourcepack folder
+#   craftengine         CraftEngine         CraftEngine/generated/resource_pack.zip (or the folder)
 #   mmoinventory        MMOInventory        downloaded from the author's published URL (*)
 #   realisticsurvival   RealisticSurvival   downloaded from the author's published URL (*)
+#
+# bettermodel, mythiccrucible and craftengine (added in 1.4) follow those plugins'
+# documented default output (BetterModel 1.x, MythicCrucible 5.x, CraftEngine
+# 0.0.x) and were not checked against a live install; set sources.<alias>.path
+# if your version writes elsewhere.
 #
 # A [cluster] is a folder that holds several packs (folders or zips); they are
 # unioned into one staged pack (alphabetically first pack wins plain-file clashes,

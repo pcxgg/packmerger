@@ -271,6 +271,19 @@ public final class PluginPackAdapter {
                 local("megablocksurvivors", "MegaBlockSurvivors",
                         Source.pack("MegaBlockSurvivors/resourcepack", "MegaBlockSurvivors/resource_pack")),
                 local("resurrectionchest", "ResurrectionChest", Source.cluster("ResurrectionChest/resource_pack")),
+                // The next three were written from each plugin's documented default output, without
+                // a live install. Targeted: BetterModel 1.x (pack-type zip or folder, default
+                // build-folder-location "BetterModel/build"), MythicCrucible 5.x (the pack it
+                // generates under MythicMobs/), CraftEngine 0.0.x (generated/resource_pack.zip).
+                // Every path stays overridable via plugin-packs.sources.<alias>.path.
+                local("bettermodel", "BetterModel",
+                        Source.pack("BetterModel/build.zip", "BetterModel/build")),
+                local("mythiccrucible", "MythicCrucible",
+                        Source.pack("MythicMobs/resource-pack.zip", "MythicMobs/resourcepack.zip",
+                                "MythicMobs/resourcepack")),
+                local("craftengine", "CraftEngine",
+                        Source.pack("CraftEngine/generated/resource_pack.zip",
+                                "CraftEngine/generated/resource_pack")),
                 // NOTE: the URLs below are the plugins' published download links (Dropbox, under
                 // the authors' accounts) and can go stale; operators can override the URL per adapter in
                 // config.yml (see the plugin-packs section). Verify against the authors' pages.
