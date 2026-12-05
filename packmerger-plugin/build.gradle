@@ -37,10 +37,6 @@ dependencies {
     // Shared backend<->proxy contract (PackInfo + plugin-message codec).
     implementation project(':packmerger-common')
 
-    // Commons-compress stays shaded — small, zip-adjacent, loaded on the
-    // critical path. Not worth the runtime-download indirection.
-    implementation libs.commons.compress
-
     // bStats metrics — shaded + relocated (required by bStats).
     implementation libs.bstats
 
@@ -139,7 +135,6 @@ tasks.named('test') {
 
 tasks.named('shadowJar') {
     archiveClassifier.set('')
-    relocate 'org.apache.commons.compress', 'sh.pcx.packmerger.libs.commons.compress'
     relocate 'org.bstats', 'sh.pcx.packmerger.libs.bstats'
 
     mergeServiceFiles()
