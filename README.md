@@ -261,6 +261,9 @@ distribution:
   prompt-message: ""               # Custom MiniMessage prompt (empty = Minecraft default)
   use-add-resource-pack: false     # false = remove PackMerger's previous pack, then send; true = send only (same UUID replaces in place)
   join-delay-ticks: 20             # Delay before sending (20 ticks = 1 second)
+  configuration-phase:
+    enabled: false                 # Offer the pack before the join (Paper/Folia 1.21.7+); join-time send as fallback
+    timeout-seconds: 60            # Longest wait for the client's answer while it connects
   retry:
     max-attempts: 3                # Re-sends per session after FAILED_DOWNLOAD / DISCARDED (0 = off)
     delay-ticks: 40                # Delay before each re-send
@@ -692,6 +695,7 @@ When enabled, a background thread watches the `packs/` folder for file system ev
 - **Self-heal.** If a client reports `FAILED_DOWNLOAD` or `DISCARDED` for PackMerger's pack, it is sent again after `retry.delay-ticks`, at most `retry.max-attempts` times per session. `INVALID_URL` and `FAILED_RELOAD` are not retried; the console explains what to check instead. Status reports for other plugins' packs are ignored.
 - **Required packs.** `required: true` sets the client flag. With `enforce-required.enabled: true`, PackMerger also kicks players who decline, or whose download still fails after the retries.
 - **Bedrock players.** With Floodgate installed, Bedrock players are not sent the Java pack (`skip-bedrock-players`).
+- **Configuration-phase delivery** (`configuration-phase.enabled`, off by default). On Paper and Folia 1.21.7 and newer the pack is offered while the client is still connecting, the way vanilla sends `server.properties`' pack, so players enter the world with it applied. The connection waits for the client's answer (up to `timeout-seconds`). A player who loaded it is not sent it again at join; one who declined a required pack is disconnected before joining when `enforce-required` is on. A failed or timed-out download, a pack published while the player was connecting, and every later send (new packs, `/pm apply`, retries) use the join-time path as before. On Spigot and older Paper the option logs a notice and the pack is sent at join; `/pm status` shows which path is in use (`Delivery: ...`).
 
 ## Troubleshooting
 

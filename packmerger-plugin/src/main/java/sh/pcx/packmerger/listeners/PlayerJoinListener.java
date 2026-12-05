@@ -120,6 +120,10 @@ public class PlayerJoinListener implements Listener {
         // A new client session starts without any server pack.
         plugin.getDistributor().onJoin(player);
 
+        // Offered in the configuration phase already (distribution.configuration-phase):
+        // nothing to send unless that attempt failed, timed out or a newer pack went live.
+        if (plugin.getDistributor().configurationPhaseAtJoin(player)) return;
+
         long delay = plugin.getConfigManager().getJoinDelayTicks();
 
         // Schedule the pack send on the PLAYER's region thread — Folia-safe and

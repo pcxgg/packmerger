@@ -292,6 +292,8 @@ public class PackMergerBootstrap implements PackMergerApi {
 
         // Register event listeners for player join and resource pack status tracking
         Bukkit.getPluginManager().registerEvents(new PlayerJoinListener(this), loader);
+        // Offer the pack before the join where the server allows it (distribution.configuration-phase).
+        distributor.hookConfigurationPhase();
         // Drop API-registered packs of plugins that are disabled.
         Bukkit.getPluginManager().registerEvents(new PluginDisableListener(this), loader);
 

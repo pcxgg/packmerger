@@ -57,6 +57,24 @@ public interface Platform {
     /** @return {@code true} while the server shuts down (always {@code false} where unknown) */
     boolean isStopping();
 
+    /**
+     * @return {@code true} if the server lets plugins talk to a connection in the
+     *         configuration phase, before the player joins (Paper 1.21.7+ and Folia)
+     */
+    default boolean supportsConfigurationPhase() {
+        return false;
+    }
+
+    /**
+     * Hands every connection's configuration phase to {@code handler}. Call once, on
+     * enable, and only when {@link #supportsConfigurationPhase()} is {@code true}.
+     *
+     * @throws UnsupportedOperationException where the server has no configuration-phase API
+     */
+    default void registerConfigurationPhase(ConfigurationPhaseHandler handler) {
+        throw new UnsupportedOperationException(name() + " has no configuration-phase API");
+    }
+
     /** Registers the command tree as {@code /<name>} plus its aliases. Call once, on enable. */
     void registerCommands(CommandSpec spec);
 

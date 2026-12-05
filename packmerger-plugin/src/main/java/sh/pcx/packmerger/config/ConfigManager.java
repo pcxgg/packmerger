@@ -38,7 +38,7 @@ public class ConfigManager {
      * so {@link #load()} can surface a one-line notice on older configs (we never
      * rewrite the file, since it carries operator comments).
      */
-    private static final int CURRENT_CONFIG_VERSION = 7;
+    private static final int CURRENT_CONFIG_VERSION = 8;
 
     /** Default kick message for {@code distribution.enforce-required}. */
     static final String DEFAULT_KICK_MESSAGE =
@@ -270,6 +270,12 @@ public class ConfigManager {
 
     /** Shared secret for signing/verifying proxy messages (resolved, {@code null} = none). */
     private String proxySecret;
+
+    /** Whether to offer the pack in the configuration phase, before the player joins (Paper 1.21.7+). */
+    private boolean configurationPhase;
+
+    /** How long a configuration-phase offer may hold the connection, in seconds. */
+    private int configurationPhaseTimeoutSeconds;
 
     // -------------------------------------------------------------------------
     // Validation
@@ -504,6 +510,9 @@ public class ConfigManager {
                     + var + ", which is not set");
         }
         proxySecret = sh.pcx.packmerger.common.Secrets.resolve(rawProxySecret);
+        configurationPhase = config.getBoolean("distribution.configuration-phase.enabled", false);
+        configurationPhaseTimeoutSeconds = Math.max(1,
+                config.getInt("distribution.configuration-phase.timeout-seconds", 60));
 
         // Remote packs — optional
         remotePacks.clear();
@@ -857,6 +866,15 @@ public class ConfigManager {
      *         pack offers from a BungeeCord proxy are refused)
      */
     public String getProxySecret() { return proxySecret; }
+
+    /**
+     * @return {@code true} to offer the pack in the configuration phase, before the player
+     *         joins (needs Paper 1.21.7+; elsewhere the join-time send is used)
+     */
+    public boolean isConfigurationPhase() { return configurationPhase; }
+
+    /** @return how long a configuration-phase offer may hold the connection, in seconds (at least 1) */
+    public int getConfigurationPhaseTimeoutSeconds() { return configurationPhaseTimeoutSeconds; }
 
     // -------------------------------------------------------------------------
     // Getters — Validation

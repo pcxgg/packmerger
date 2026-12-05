@@ -7,6 +7,7 @@ import org.bukkit.Bukkit;
 import org.bukkit.command.CommandSender;
 import org.bukkit.entity.Player;
 import org.bukkit.plugin.java.JavaPlugin;
+import sh.pcx.packmerger.platform.ConfigurationPhaseHandler;
 import sh.pcx.packmerger.platform.PackOffer;
 import sh.pcx.packmerger.platform.Platform;
 import sh.pcx.packmerger.platform.Scheduler;
@@ -85,6 +86,17 @@ public final class PaperPlatform implements Platform {
     @Override
     public boolean isStopping() {
         return Bukkit.isStopping();
+    }
+
+    @Override
+    public boolean supportsConfigurationPhase() {
+        return ConfigurationPhaseHook.available(plugin.getClass().getClassLoader());
+    }
+
+    @Override
+    public void registerConfigurationPhase(ConfigurationPhaseHandler handler) {
+        if (!supportsConfigurationPhase()) Platform.super.registerConfigurationPhase(handler);
+        ConfigurationPhaseHook.register(plugin, handler);
     }
 
     @Override

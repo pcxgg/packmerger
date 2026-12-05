@@ -9,9 +9,11 @@ import sh.pcx.packmerger.PackMergerBootstrap;
 import sh.pcx.packmerger.PluginLogger;
 import sh.pcx.packmerger.api.events.PackSentToPlayerEvent;
 import sh.pcx.packmerger.config.ConfigManager;
+import sh.pcx.packmerger.platform.ConfigurationPhaseHandler;
 import sh.pcx.packmerger.platform.PackOffer;
 import sh.pcx.packmerger.platform.Platform;
 
+import java.time.Instant;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
@@ -48,6 +50,7 @@ public class PackDistributor {
     private final MiniMessage miniMessage = MiniMessage.miniMessage();
     private final DeliveryTracker tracker;
     private final BedrockPlayers bedrockPlayers = new BedrockPlayers();
+    private final ConfigurationPhaseDelivery configurationPhase = new ConfigurationPhaseDelivery();
 
     public PackDistributor(PackMergerBootstrap plugin) {
         this.plugin = plugin;
@@ -58,6 +61,57 @@ public class PackDistributor {
     /** Re-reads config values that the tracker caches (called after {@code /pm reload}). */
     public void reloadSettings() {
         tracker.setMaxAttempts(plugin.getConfigManager().getRetryMaxAttempts());
+        noticeConfigurationPhase();
+    }
+
+    /** Set once the platform hands configuration phases to {@link #configurationPhaseHandler()}. */
+    private volatile boolean configurationPhaseHooked;
+
+    /**
+     * Hooks the configuration phase where the server has the API (on enable, once). The
+     * handler checks {@code distribution.configuration-phase} on every connection, so
+     * switching it with {@code /pm reload} takes effect without a restart.
+     */
+    public void hookConfigurationPhase() {
+        Platform platform = plugin.getPlatform();
+        if (platform.supportsConfigurationPhase()) {
+            try {
+                platform.registerConfigurationPhase(configurationPhaseHandler());
+                configurationPhaseHooked = true;
+            } catch (RuntimeException e) {
+                logger.warning("Could not hook the configuration phase (" + e.getMessage()
+                        + "); the pack is sent after join instead");
+            }
+        }
+        noticeConfigurationPhase();
+    }
+
+    /** @return {@code true} if configuration-phase offers can be made on this server */
+    public boolean isConfigurationPhaseAvailable() {
+        return configurationPhaseHooked;
+    }
+
+    /** @return the "Delivery" line of {@code /pm status} */
+    public String describeDelivery() {
+        ConfigManager config = plugin.getConfigManager();
+        if (!config.isDistributionEnabled()) return "off (distribution.enabled: false)";
+        if (configurationPhaseActive(config)) {
+            return configurationPhaseHooked ? "configuration phase, join-time fallback"
+                    : "at join (configuration phase unavailable on " + plugin.getPlatform().name() + " "
+                    + plugin.getPlatform().minecraftVersion() + ")";
+        }
+        return "at join";
+    }
+
+    private void noticeConfigurationPhase() {
+        ConfigManager config = plugin.getConfigManager();
+        if (!config.isConfigurationPhase()) return;
+        if (!configurationPhaseHooked) {
+            Platform platform = plugin.getPlatform();
+            logger.info("distribution.configuration-phase is on, but " + platform.name() + " "
+                    + platform.minecraftVersion() + " has no configuration-phase API (it needs Paper or Folia "
+                    + "1.21.7 or newer); the pack is sent after join instead.");
+        }
     }
 
     /** @return the per-session delivery state (awaiting players, resend counters) */
@@ -73,6 +127,99 @@ public class PackDistributor {
     /** Called when a player quits. */
     public void onQuit(Player player) {
         tracker.onQuit(player.getUniqueId());
+        configurationPhase.forget(player.getUniqueId());
+    }
+
+    /** Whether configuration-phase delivery applies now: switched on, and distribution on. */
+    private boolean configurationPhaseActive(ConfigManager config) {
+        return config.isDistributionEnabled() && config.isConfigurationPhase();
+    }
+
+    /**
+     * The handler the platform calls for every connection in the configuration phase
+     * ({@code distribution.configuration-phase}). It offers the published pack and
+     * remembers the answer for {@link #configurationPhaseAtJoin}.
+     */
+    public ConfigurationPhaseHandler configurationPhaseHandler() {
+        return new ConfigurationPhaseHandler() {
+            @Override
+            public PackOffer offerFor(UUID player, String name) {
+                ConfigManager config = plugin.getConfigManager();
+                if (!configurationPhaseActive(config)) return null;
+                PublishedPack pack = plugin.getPublishedPack();
+                if (pack == null) return null; // sent once the first pack is published
+                if (config.isSkipBedrockPlayers() && bedrockPlayers.isBedrock(player)) return null;
+                logger.debug("Offering the resource pack to " + name + " in the configuration phase");
+                return PackDistributor.this.offerFor(config, pack);
+            }
+
+            @Override
+            public long timeoutMillis() {
+                return plugin.getConfigManager().getConfigurationPhaseTimeoutSeconds() * 1000L;
+            }
+
+            @Override
+            public Component onAnswer(UUID player, String name, PackOffer offer, String status) {
+                DeliveryTracker.Status parsed = status == null ? null : DeliveryTracker.Status.of(status);
+                ConfigurationPhaseDelivery.Outcome outcome = ConfigurationPhaseDelivery.outcomeOf(parsed);
+                if (outcome == null) outcome = ConfigurationPhaseDelivery.Outcome.FAILED;
+                configurationPhase.record(player, offer.sha1Hex(), offer.id(), outcome, Instant.now());
+                ConfigManager config = plugin.getConfigManager();
+                switch (outcome) {
+                    case LOADED -> logger.debug(name + " loaded the resource pack in the configuration phase");
+                    case DECLINED -> {
+                        logger.info(name + " declined the resource pack (configuration phase)");
+                        if (config.isRequired() && config.isEnforceRequired()) {
+                            logger.info("Disconnecting " + name + ": declined the required resource pack "
+                                    + "(distribution.enforce-required)");
+                            return miniMessage.deserialize(config.getEnforceKickMessage());
+                        }
+                    }
+                    case FAILED -> logger.info(name + " reported " + status + " for the resource pack in the "
+                            + "configuration phase; sending it again after join");
+                    case TIMED_OUT -> logger.info("No answer from " + name + " to the resource pack offer within "
+                            + config.getConfigurationPhaseTimeoutSeconds() + " s of the configuration phase; "
+                            + "letting them join and sending it again after join");
+                }
+                return null;
+            }
+        };
+    }
+
+    /**
+     * Called on join, on the player's thread. Consumes the configuration-phase answer.
+     *
+     * @return {@code true} if the join-time send is not needed (the player already applied
+     *         the published pack, or declined it while configuring)
+     */
+    public boolean configurationPhaseAtJoin(Player player) {
+        ConfigurationPhaseDelivery.JoinAction action =
+                configurationPhase.atJoin(player.getUniqueId(), plugin.getPublishedPack(), Instant.now());
+        switch (action) {
+            case SKIP_LOADED -> {
+                PublishedPack pack = plugin.getPublishedPack();
+                tracker.onSent(player.getUniqueId());
+                logger.debug(player.getName() + " already applied the resource pack in the configuration phase");
+                if (pack != null) {
+                    Bukkit.getPluginManager().callEvent(
+                            new PackSentToPlayerEvent(player, pack.url(), pack.sha1Hex(), false));
+                }
+                return true;
+            }
+            case SKIP_DECLINED -> {
+                tracker.onSent(player.getUniqueId());
+                return true;
+            }
+            default -> {
+                return false;
+            }
+        }
+    }
+
+    private PackOffer offerFor(ConfigManager config, PublishedPack pack) {
+        String promptMsg = config.getPromptMessage();
+        Component prompt = promptMsg != null && !promptMsg.isEmpty() ? miniMessage.deserialize(promptMsg) : null;
+        return new PackOffer(pack.packId(), pack.url(), pack.sha1Hex(), config.isRequired(), prompt);
     }
 
     /**
@@ -109,9 +256,7 @@ public class PackDistributor {
     /** Runs on the player's region thread. */
     private void deliver(Player player, ConfigManager config, PublishedPack pack, boolean forced) {
         try {
-            String promptMsg = config.getPromptMessage();
-            Component prompt = promptMsg != null && !promptMsg.isEmpty() ? miniMessage.deserialize(promptMsg) : null;
-            PackOffer offer = new PackOffer(pack.packId(), pack.url(), pack.sha1Hex(), config.isRequired(), prompt);
+            PackOffer offer = offerFor(config, pack);
 
             Platform platform = plugin.getPlatform();
             if (!config.isUseAddResourcePack()) {

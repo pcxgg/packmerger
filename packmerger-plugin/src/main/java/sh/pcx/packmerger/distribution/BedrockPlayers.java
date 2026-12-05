@@ -24,17 +24,22 @@ public final class BedrockPlayers {
 
     /** @return {@code true} if Floodgate is installed and reports the player as a Bedrock player */
     public boolean isBedrock(Player player) {
+        return isBedrock(player.getUniqueId());
+    }
+
+    /** @return {@code true} if Floodgate is installed and reports this UUID as a Bedrock player */
+    public boolean isBedrock(UUID playerId) {
         Plugin floodgate = Bukkit.getPluginManager().getPlugin("floodgate");
         if (floodgate == null || !floodgate.isEnabled()) return false;
         resolve(floodgate);
         if (isFloodgatePlayer != null) {
             try {
-                return (Boolean) isFloodgatePlayer.invoke(floodgateApi, player.getUniqueId());
+                return (Boolean) isFloodgatePlayer.invoke(floodgateApi, playerId);
             } catch (ReflectiveOperationException | RuntimeException e) {
                 // fall through to the UUID heuristic
             }
         }
-        return looksLikeFloodgateUuid(player.getUniqueId());
+        return looksLikeFloodgateUuid(playerId);
     }
 
     private void resolve(Plugin floodgate) {

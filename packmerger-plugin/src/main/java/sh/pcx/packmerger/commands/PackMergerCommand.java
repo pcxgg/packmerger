@@ -277,6 +277,9 @@ public class PackMergerCommand {
         sendApiPackStatus(sender, msg);
         sendCompetingHostStatus(sender, msg);
         sendBedrockStatus(sender, msg);
+        if (plugin.getDistributor() != null) {
+            plugin.send(sender, msg.getMessage("status.delivery", "state", plugin.getDistributor().describeDelivery()));
+        }
         if (plugin.getProxyLink() != null) {
             plugin.send(sender, msg.getMessage("status.proxy", "state", plugin.getProxyLink().describe()));
         }
