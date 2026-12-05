@@ -5,6 +5,7 @@ import org.junit.jupiter.api.io.TempDir;
 import sh.pcx.packmerger.common.PackInfo;
 import sh.pcx.packmerger.common.PackMessage;
 import sh.pcx.packmerger.common.PackMessaging;
+import sh.pcx.packmerger.common.PackVariant;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -208,6 +209,35 @@ class ProxyCoordinatorTest {
 
         writeConfig("secret=");
         assertNull(start().offerPayload(p, "lobby", A1), "no unsigned offers");
+    }
+
+    @Test
+    void variants_areOfferedByClientProtocol_andAVariantChangeIsAnUpdate() throws IOException {
+        writeConfig("secret=k");
+        ProxyCoordinator c = start();
+        PackInfo legacy1 = new PackInfo("https://a/legacy1.zip", "cc01");
+        PackInfo legacy2 = new PackInfo("https://a/legacy2.zip", "cc02");
+        assertTrue(c.onBackendMessage("lobby", PackMessaging.encode(PackMessage.publish("lobby", 10, A1,
+                List.of(new PackVariant("legacy", 763, 765, legacy1))), "k")).changed());
+
+        assertEquals(legacy1, c.packFor("lobby", 764));
+        assertEquals(A1, c.packFor("lobby", 770));
+        assertEquals(A1, c.packFor("lobby"), "unknown protocol gets the main pack");
+
+        UUID oldClient = UUID.randomUUID();
+        UUID newClient = UUID.randomUUID();
+        assertEquals(legacy1, c.nextOffer(oldClient, null, 764));
+        assertEquals(A1, c.nextOffer(newClient, null, 770));
+        assertNull(c.nextOffer(oldClient, "lobby", 764), "offered once per session");
+
+        // Only the variant changed: still an update, and only the old client gets a new offer.
+        assertTrue(c.onBackendMessage("lobby", PackMessaging.encode(PackMessage.publish("lobby", 11, A1,
+                List.of(new PackVariant("legacy", 763, 765, legacy2))), "k")).changed());
+        assertEquals(legacy2, c.nextOffer(oldClient, "lobby", 764));
+        assertNull(c.nextOffer(newClient, "lobby", 770));
+
+        // Remembered across a restart.
+        assertEquals(legacy2, start().packFor("lobby", 763));
     }
 
     @Test

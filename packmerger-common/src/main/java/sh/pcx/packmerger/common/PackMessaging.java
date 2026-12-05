@@ -11,7 +11,9 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -31,13 +33,15 @@ import java.util.UUID;
  *   long[2] pack UUID   (0,0 = none)
  *   boolean required
  *   UTF     prompt
+ *   short   variant count, then per variant:
+ *             UTF name, int min protocol, int max protocol, UTF url, UTF sha1 (hex, or empty)
  *   short   signature length (0 = unsigned)
  *   bytes   HMAC-SHA256(secret, every byte before the length field)
  * </pre>
  *
  * <p>The version is the protocol: a message of another version is rejected with a
  * {@link ProtocolMismatchException} that says which side to update. Version 3 (1.4) added
- * the ACK kind for the proxy handshake. The 1.2 format (just {@code UTF url, UTF sha1}) is
+ * the ACK kind for the proxy handshake and the per-client-version variants. The 1.2 format (just {@code UTF url, UTF sha1}) is
  * still decoded, as an unsigned {@link Auth#LEGACY} PUBLISH, so a proxy without a secret
  * keeps working with 1.2 backends during an upgrade.</p>
  */
@@ -81,6 +85,9 @@ public final class PackMessaging {
         return "the other side runs a newer PackMerger (message protocol v" + peerVersion + ", this side speaks v"
                 + VERSION + "): update this PackMerger to the same release as the other side";
     }
+
+    /** Most variants one message carries (a plugin message is small; bands are few). */
+    public static final int MAX_VARIANTS = 32;
 
     private static final byte[] MAGIC = {0, 0, 'P', 'M'};
     private static final String HMAC = "HmacSHA256";
@@ -140,6 +147,17 @@ public final class PackMessaging {
             writeUuid(out, message.packId());
             out.writeBoolean(message.required());
             out.writeUTF(message.prompt());
+            if (message.variants().size() > MAX_VARIANTS) {
+                throw new IllegalArgumentException("at most " + MAX_VARIANTS + " variants fit in a message");
+            }
+            out.writeShort(message.variants().size());
+            for (PackVariant v : message.variants()) {
+                out.writeUTF(v.name());
+                out.writeInt(v.minProtocol());
+                out.writeInt(v.maxProtocol());
+                out.writeUTF(nullToEmpty(v.pack().url()));
+                out.writeUTF(nullToEmpty(v.pack().sha1Hex()));
+            }
             out.flush();
             byte[] body = baos.toByteArray();
             if (secret == null || secret.isBlank()) {
@@ -179,6 +197,17 @@ public final class PackMessaging {
             UUID packId = readUuid(in);
             boolean required = in.readBoolean();
             String prompt = in.readUTF();
+            int variantCount = in.readUnsignedShort();
+            if (variantCount > MAX_VARIANTS) throw new IllegalArgumentException("too many variants: " + variantCount);
+            List<PackVariant> variants = new ArrayList<>(variantCount);
+            for (int i = 0; i < variantCount; i++) {
+                String name = in.readUTF();
+                int min = in.readInt();
+                int max = in.readInt();
+                if (min > max) throw new IllegalArgumentException("variant " + name + " has min protocol > max");
+                variants.add(new PackVariant(name, min, max,
+                        new PackInfo(emptyToNull(in.readUTF()), emptyToNull(in.readUTF()))));
+            }
             int bodyLength = bytes.length - in.available();
             int sigLength = in.readUnsignedShort();
             byte[] sig = in.readNBytes(sigLength);
@@ -186,7 +215,7 @@ public final class PackMessaging {
             if (in.available() > 0) throw new IllegalArgumentException("trailing bytes after the signature");
 
             PackMessage message = new PackMessage(kind, server, timestamp,
-                    new PackInfo(emptyToNull(url), emptyToNull(sha1)), player, packId, required, prompt);
+                    new PackInfo(emptyToNull(url), emptyToNull(sha1)), player, packId, required, prompt, variants);
             Auth auth;
             if (sigLength == 0) {
                 auth = Auth.UNSIGNED;

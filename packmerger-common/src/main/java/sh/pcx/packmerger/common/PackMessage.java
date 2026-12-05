@@ -1,5 +1,6 @@
 package sh.pcx.packmerger.common;
 
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -27,9 +28,11 @@ import java.util.UUID;
  * @param packId    OFFER only: the resource-pack UUID to send it under
  * @param required  OFFER only: the client "required" flag
  * @param prompt    OFFER only: the prompt text, or empty
+ * @param variants  PUBLISH only: per-client-version variants of {@code pack}
+ *                  ({@code distribution.variants}); empty when there are none
  */
 public record PackMessage(Kind kind, String server, long timestamp, PackInfo pack,
-                          UUID player, UUID packId, boolean required, String prompt) {
+                          UUID player, UUID packId, boolean required, String prompt, List<PackVariant> variants) {
 
     /** Message kinds; the byte value is part of the wire format. */
     public enum Kind {
@@ -50,11 +53,23 @@ public record PackMessage(Kind kind, String server, long timestamp, PackInfo pac
         if (pack == null) pack = new PackInfo(null, null);
         server = server == null ? "" : server;
         prompt = prompt == null ? "" : prompt;
+        variants = variants == null ? List.of() : List.copyOf(variants);
+    }
+
+    /** A message without variants. */
+    public PackMessage(Kind kind, String server, long timestamp, PackInfo pack,
+                       UUID player, UUID packId, boolean required, String prompt) {
+        this(kind, server, timestamp, pack, player, packId, required, prompt, List.of());
     }
 
     /** A backend's "this is my current pack" announcement. */
     public static PackMessage publish(String server, long timestamp, PackInfo pack) {
-        return new PackMessage(Kind.PUBLISH, server, timestamp, pack, null, null, false, "");
+        return publish(server, timestamp, pack, List.of());
+    }
+
+    /** A backend's "this is my current pack, and these are its per-client-version variants". */
+    public static PackMessage publish(String server, long timestamp, PackInfo pack, List<PackVariant> variants) {
+        return new PackMessage(Kind.PUBLISH, server, timestamp, pack, null, null, false, "", variants);
     }
 
     /** A proxy's "I deliver this pack to that player" acknowledgement. */

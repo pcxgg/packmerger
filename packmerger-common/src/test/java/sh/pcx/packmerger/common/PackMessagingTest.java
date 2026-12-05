@@ -2,6 +2,7 @@ package sh.pcx.packmerger.common;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 
@@ -108,6 +109,47 @@ class PackMessagingTest {
         assertEquals(PackMessage.Kind.ACK, out.message().kind());
         assertEquals(player, out.message().player());
         assertEquals(PACK, out.message().pack());
+    }
+
+    @Test
+    void publish_carriesVariants_coveredBySignature() {
+        List<PackVariant> variants = List.of(
+                new PackVariant("legacy", 763, 765, new PackInfo("https://cdn/legacy.zip", "beef")),
+                new PackVariant("nohash", 700, 762, new PackInfo("https://cdn/old.zip", null)));
+        PackMessage in = PackMessage.publish("lobby", 7L, PACK, variants);
+        byte[] bytes = PackMessaging.encode(in, "k");
+        PackMessaging.Decoded out = PackMessaging.decode(bytes, "k");
+        assertEquals(PackMessaging.Auth.VALID, out.auth());
+        assertEquals(in, out.message());
+        assertEquals(variants, out.message().variants());
+
+        // Tampering with a variant URL breaks the signature.
+        byte[] tampered = bytes.clone();
+        int at = new String(bytes, java.nio.charset.StandardCharsets.ISO_8859_1).indexOf("legacy.zip");
+        tampered[at] = 'X';
+        assertEquals(PackMessaging.Auth.INVALID, PackMessaging.decode(tampered, "k").auth());
+    }
+
+    @Test
+    void tooManyVariants_areRefused() {
+        List<PackVariant> many = new java.util.ArrayList<>();
+        for (int i = 0; i <= PackMessaging.MAX_VARIANTS; i++) {
+            many.add(new PackVariant("v" + i, i, i, PACK));
+        }
+        assertThrows(IllegalArgumentException.class,
+                () -> PackMessaging.encode(PackMessage.publish("a", 1, PACK, many), "k"));
+    }
+
+    @Test
+    void variantSelection() {
+        PackInfo legacy = new PackInfo("https://cdn/legacy.zip", "beef");
+        List<PackVariant> variants = List.of(new PackVariant("legacy", 763, 765, legacy));
+        assertEquals(legacy, PackVariant.select(PACK, variants, 763));
+        assertEquals(legacy, PackVariant.select(PACK, variants, 765));
+        assertEquals(PACK, PackVariant.select(PACK, variants, 766));
+        assertEquals(PACK, PackVariant.select(PACK, variants, -1), "unknown protocol gets the main pack");
+        assertEquals(PACK, PackVariant.select(PACK, List.of(), 764));
+        assertThrows(IllegalArgumentException.class, () -> new PackVariant("x", 5, 4, PACK));
     }
 
     @Test

@@ -1,6 +1,7 @@
 package sh.pcx.packmerger.common.proxy;
 
 import sh.pcx.packmerger.common.PackInfo;
+import sh.pcx.packmerger.common.PackVariant;
 
 import java.io.IOException;
 import java.io.Reader;
@@ -10,6 +11,8 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.TreeMap;
@@ -31,8 +34,27 @@ public final class ProxyState {
      * @param pack      URL and SHA-1
      * @param timestamp publish time the backend reported (0 = unknown)
      * @param source    proxy server name it came from, or {@code config.properties}
+     * @param variants  per-client-version variants the backend published with it
      */
-    public record Entry(PackInfo pack, long timestamp, String source) {}
+    public record Entry(PackInfo pack, long timestamp, String source, List<PackVariant> variants) {
+
+        public Entry {
+            variants = variants == null ? List.of() : List.copyOf(variants);
+        }
+
+        /** An entry without variants. */
+        public Entry(PackInfo pack, long timestamp, String source) {
+            this(pack, timestamp, source, List.of());
+        }
+
+        /** @return the pack for a client of {@code protocol} (negative = unknown: the main pack) */
+        public PackInfo packFor(int protocol) {
+            return PackVariant.select(pack, variants, protocol);
+        }
+    }
+
+    /** {@code <entry>.variant.<n>.url}: a variant of an entry, not an entry of its own. */
+    private static final java.util.regex.Pattern VARIANT_KEY = java.util.regex.Pattern.compile(".*\\.variant\\.\\d+\\.url");
 
     /** The network pack (NETWORK mode), or {@code null}. */
     Entry network;
@@ -62,7 +84,7 @@ public final class ProxyState {
         state.configFingerprint = p.getProperty("config.fingerprint");
         state.network = readEntry(p, "network");
         for (String key : p.stringPropertyNames()) {
-            if (key.startsWith("server.") && key.endsWith(".url")) {
+            if (key.startsWith("server.") && key.endsWith(".url") && !VARIANT_KEY.matcher(key).matches()) {
                 String name = key.substring("server.".length(), key.length() - ".url".length());
                 Entry e = readEntry(p, "server." + name);
                 if (e != null) state.servers.put(name, e);
@@ -100,7 +122,23 @@ public final class ProxyState {
         } catch (NumberFormatException e) {
             ts = 0L;
         }
-        return new Entry(new PackInfo(url, sha1.isEmpty() ? null : sha1), ts, p.getProperty(prefix + ".source", ""));
+        List<PackVariant> variants = new ArrayList<>();
+        for (int i = 0; ; i++) {
+            String v = prefix + ".variant." + i;
+            String vUrl = p.getProperty(v + ".url", "").trim();
+            if (vUrl.isEmpty()) break;
+            try {
+                String vSha = p.getProperty(v + ".sha1", "").trim();
+                variants.add(new PackVariant(p.getProperty(v + ".name", ""),
+                        Integer.parseInt(p.getProperty(v + ".min-protocol", "").trim()),
+                        Integer.parseInt(p.getProperty(v + ".max-protocol", "").trim()),
+                        new PackInfo(vUrl, vSha.isEmpty() ? null : vSha)));
+            } catch (IllegalArgumentException e) {
+                break; // unreadable: the main pack still works for everyone
+            }
+        }
+        return new Entry(new PackInfo(url, sha1.isEmpty() ? null : sha1), ts, p.getProperty(prefix + ".source", ""),
+                variants);
     }
 
     private static void writeEntry(Properties p, String prefix, Entry e) {
@@ -109,5 +147,14 @@ public final class ProxyState {
         p.setProperty(prefix + ".sha1", e.pack().hasHash() ? e.pack().sha1Hex() : "");
         p.setProperty(prefix + ".timestamp", Long.toString(e.timestamp()));
         p.setProperty(prefix + ".source", e.source() == null ? "" : e.source());
+        for (int i = 0; i < e.variants().size(); i++) {
+            PackVariant v = e.variants().get(i);
+            String key = prefix + ".variant." + i;
+            p.setProperty(key + ".name", v.name());
+            p.setProperty(key + ".min-protocol", Integer.toString(v.minProtocol()));
+            p.setProperty(key + ".max-protocol", Integer.toString(v.maxProtocol()));
+            p.setProperty(key + ".url", v.pack().url() == null ? "" : v.pack().url());
+            p.setProperty(key + ".sha1", v.pack().hasHash() ? v.pack().sha1Hex() : "");
+        }
     }
 }

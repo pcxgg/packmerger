@@ -3,6 +3,7 @@ package sh.pcx.packmerger.common.proxy;
 import sh.pcx.packmerger.common.PackInfo;
 import sh.pcx.packmerger.common.PackMessage;
 import sh.pcx.packmerger.common.PackMessaging;
+import sh.pcx.packmerger.common.PackVariant;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -139,11 +140,29 @@ public final class ProxyCoordinator {
     }
 
     /** @return the pack a player on {@code server} should have, or {@code null} for none */
-    public synchronized PackInfo packFor(String server) {
-        if (settings.mode() == ProxySettings.Mode.NETWORK) return networkPack();
-        if (server == null) return null;
-        ProxyState.Entry e = state.servers.get(server);
-        return e != null ? e.pack() : networkPack();
+    public PackInfo packFor(String server) {
+        return packFor(server, -1);
+    }
+
+    /**
+     * @param protocol the client's protocol number, or negative when unknown
+     * @return the pack (or the per-client-version variant of it a backend published) a
+     *         player of {@code protocol} on {@code server} should have, or {@code null} for none
+     */
+    public synchronized PackInfo packFor(String server, int protocol) {
+        ProxyState.Entry e = entryFor(server);
+        return e == null ? null : e.packFor(protocol);
+    }
+
+    private ProxyState.Entry entryFor(String server) {
+        if (settings.mode() == ProxySettings.Mode.PER_SERVER) {
+            if (server == null) return null;
+            ProxyState.Entry e = state.servers.get(server);
+            if (e != null) return e;
+            PackInfo fallback = networkPack();
+            return fallback == null ? null : new ProxyState.Entry(fallback, 0L, CONFIG_SOURCE);
+        }
+        return state.network;
     }
 
     /**
@@ -185,11 +204,11 @@ public final class ProxyCoordinator {
             return reject(server, "older than the pack it already published (replayed or out-of-order message)");
         }
 
-        ProxyState.Entry entry = new ProxyState.Entry(msg.pack(), msg.timestamp(), server);
+        ProxyState.Entry entry = new ProxyState.Entry(msg.pack(), msg.timestamp(), server, msg.variants());
         boolean changed;
         if (settings.mode() == ProxySettings.Mode.NETWORK) {
             ProxyState.Entry previous = state.network;
-            changed = previous == null || !offerKey(previous.pack()).equals(offerKey(msg.pack()));
+            changed = previous == null || !entryKey(previous).equals(entryKey(entry));
             if (changed && previous != null && settings.acceptFrom().isEmpty()
                     && !previous.source().equals(server) && !CONFIG_SOURCE.equals(previous.source())) {
                 String pair = previous.source() + "|" + server;
@@ -201,8 +220,7 @@ public final class ProxyCoordinator {
             }
             state.network = entry;
         } else {
-            changed = previousForServer == null
-                    || !offerKey(previousForServer.pack()).equals(offerKey(msg.pack()));
+            changed = previousForServer == null || !entryKey(previousForServer).equals(entryKey(entry));
         }
         state.servers.put(server, entry);
         save();
@@ -217,7 +235,15 @@ public final class ProxyCoordinator {
      * @param server the backend the player is on, or {@code null} right after login
      */
     public PackInfo nextOffer(UUID player, String server) {
-        PackInfo pack = packFor(server);
+        return nextOffer(player, server, -1);
+    }
+
+    /**
+     * {@link #nextOffer(UUID, String)} for a client of {@code protocol}: the per-client-version
+     * variant a backend published for it, if any.
+     */
+    public PackInfo nextOffer(UUID player, String server, int protocol) {
+        PackInfo pack = packFor(server, protocol);
         if (pack == null || !pack.hasUrl()) return null;
         String key = offerKey(pack);
         String previous = offered.put(player, key);
@@ -290,7 +316,8 @@ public final class ProxyCoordinator {
         if (e == null || !e.pack().hasUrl()) return "none";
         String sha = e.pack().hasHash() ? e.pack().sha1Hex() : "no SHA-1";
         String when = e.timestamp() > 0 ? ", published " + java.time.Instant.ofEpochMilli(e.timestamp()) : "";
-        return e.pack().url() + " (" + sha + ", from " + e.source() + when + ")";
+        String variants = e.variants().isEmpty() ? "" : ", " + e.variants().size() + " client-version variant(s)";
+        return e.pack().url() + " (" + sha + ", from " + e.source() + when + variants + ")";
     }
 
     private Result reject(String server, String reason) {
@@ -321,6 +348,16 @@ public final class ProxyCoordinator {
         String sha = pack.sha1Hex();
         return sha != null && !sha.isEmpty() ? "sha1:" + sha.toLowerCase(java.util.Locale.ROOT)
                 : "url:" + (pack.url() == null ? "" : pack.url());
+    }
+
+    /** {@link #offerKey} of the main pack and of every variant: whether anyone's pack changed. */
+    static String entryKey(ProxyState.Entry e) {
+        StringBuilder sb = new StringBuilder(offerKey(e.pack()));
+        for (PackVariant v : e.variants()) {
+            sb.append('|').append(v.minProtocol()).append('-').append(v.maxProtocol()).append('=')
+                    .append(offerKey(v.pack()));
+        }
+        return sb.toString();
     }
 
     /** {@code url|sha1}, the identity of the configured pack (config.properties edits). */

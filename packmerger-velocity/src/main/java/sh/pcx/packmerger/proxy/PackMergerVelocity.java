@@ -96,7 +96,7 @@ public final class PackMergerVelocity {
         ProxyCoordinator c = coordinator;
         if (c == null) return;
         Player player = event.getPlayer();
-        offer(player, c.nextOffer(player.getUniqueId(), null));
+        offer(player, c.nextOffer(player.getUniqueId(), null, protocolOf(player)));
     }
 
     @Subscribe
@@ -113,10 +113,16 @@ public final class PackMergerVelocity {
     private void offerAndAcknowledge(ProxyCoordinator c, Player player) {
         ServerConnection connection = player.getCurrentServer().orElse(null);
         String server = connection == null ? null : connection.getServerInfo().getName();
-        offer(player, c.nextOffer(player.getUniqueId(), server));
+        int protocol = protocolOf(player);
+        offer(player, c.nextOffer(player.getUniqueId(), server, protocol));
         if (connection == null) return;
-        byte[] ack = c.ackPayload(player.getUniqueId(), server, c.packFor(server));
+        byte[] ack = c.ackPayload(player.getUniqueId(), server, c.packFor(server, protocol));
         if (ack != null) connection.sendPluginMessage(channel, ack);
+    }
+
+    /** The client's own protocol number (backends may publish a variant per client version). */
+    private static int protocolOf(Player player) {
+        return player.getProtocolVersion().getProtocol();
     }
 
     private void registerCommand() {

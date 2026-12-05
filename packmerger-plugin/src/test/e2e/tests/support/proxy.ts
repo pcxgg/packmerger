@@ -16,6 +16,16 @@ export interface PackMessage {
   packId: string | null;
   required: boolean;
   prompt: string;
+  /** PUBLISH only: per-client-version variants (distribution.variants); omitted = none. */
+  variants?: PackVariant[];
+}
+
+export interface PackVariant {
+  name: string;
+  minProtocol: number;
+  maxProtocol: number;
+  url: string;
+  sha1: string;
 }
 
 export interface DecodedMessage {
@@ -61,11 +71,23 @@ export function encodeMessage(m: PackMessage, secret: string | null): Buffer {
     utf(m.server), ts, utf(m.url), utf(m.sha1),
     uuidBytes(m.player), uuidBytes(m.packId),
     Buffer.from([m.required ? 1 : 0]), utf(m.prompt),
+    encodeVariants(m.variants ?? []),
   ]);
   const sig = secret ? createHmac('sha256', Buffer.from(secret, 'utf8')).update(body).digest() : Buffer.alloc(0);
   const sigLen = Buffer.alloc(2);
   sigLen.writeUInt16BE(sig.length);
   return Buffer.concat([body, sigLen, sig]);
+}
+
+function encodeVariants(variants: PackVariant[]): Buffer {
+  const count = Buffer.alloc(2);
+  count.writeUInt16BE(variants.length);
+  return Buffer.concat([count, ...variants.map(v => {
+    const range = Buffer.alloc(8);
+    range.writeInt32BE(v.minProtocol);
+    range.writeInt32BE(v.maxProtocol, 4);
+    return Buffer.concat([utf(v.name), range, utf(v.url), utf(v.sha1)]);
+  })]);
 }
 
 /** Decodes a protocol-3 message (throws on anything else). */
@@ -84,10 +106,18 @@ export function decodeMessage(buf: Buffer): DecodedMessage {
   const packId = readUuid();
   const required = buf[p] === 1; p += 1;
   const prompt = readUtf();
+  const variants: PackVariant[] = [];
+  const variantCount = buf.readUInt16BE(p); p += 2;
+  for (let i = 0; i < variantCount; i++) {
+    const name = readUtf();
+    const minProtocol = buf.readInt32BE(p);
+    const maxProtocol = buf.readInt32BE(p + 4); p += 8;
+    variants.push({ name, minProtocol, maxProtocol, url: readUtf(), sha1: readUtf() });
+  }
   const body = buf.subarray(0, p);
   const sigLen = buf.readUInt16BE(p);
   const signature = buf.subarray(p + 2, p + 2 + sigLen);
-  return { message: { kind, server, timestamp, url, sha1, player, packId, required, prompt }, body, signature };
+  return { message: { kind, server, timestamp, url, sha1, player, packId, required, prompt, variants }, body, signature };
 }
 
 export function hmac(secret: string, body: Buffer): Buffer {

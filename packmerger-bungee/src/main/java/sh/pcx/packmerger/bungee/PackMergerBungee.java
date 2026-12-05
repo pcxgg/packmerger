@@ -142,14 +142,16 @@ public final class PackMergerBungee extends Plugin implements Listener {
             return;
         }
         String serverName = server.getInfo().getName();
-        PackInfo pack = c.nextOffer(player.getUniqueId(), serverName);
+        // The client's own protocol: backends may publish a variant per client version.
+        int protocol = player.getPendingConnection().getVersion();
+        PackInfo pack = c.nextOffer(player.getUniqueId(), serverName, protocol);
         if (pack != null) {
             byte[] payload = c.offerPayload(player.getUniqueId(), serverName, pack);
             if (payload != null) server.sendData(PackMessaging.CHANNEL, payload);
         }
         // The handshake: tell the backend which pack the proxy delivers, so a backend with
         // distribution.proxy-handshake skips its own send of the same pack.
-        byte[] ack = c.ackPayload(player.getUniqueId(), serverName, c.packFor(serverName));
+        byte[] ack = c.ackPayload(player.getUniqueId(), serverName, c.packFor(serverName, protocol));
         if (ack != null) server.sendData(PackMessaging.CHANNEL, ack);
     }
 
