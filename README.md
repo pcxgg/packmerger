@@ -3,13 +3,13 @@
 </p>
 
 <p align="center">
-  <strong>Merge, Host, and Distribute Multiple Resource Packs on Paper 26.1+</strong>
+  <strong>Merge, Host, and Distribute Multiple Resource Packs on Paper, Folia and Spigot 1.21.4+</strong>
 </p>
 
 <p align="center">
   <a href="https://github.com/pcxgg/PackMerger/actions/workflows/release.yml"><img src="https://github.com/pcxgg/PackMerger/actions/workflows/release.yml/badge.svg" alt="Release workflow"></a>
-  <img src="https://img.shields.io/badge/Paper-26.1%2B-blue" alt="Paper 26.1+">
-  <img src="https://img.shields.io/badge/Java-25%2B-orange" alt="Java 25+">
+  <img src="https://img.shields.io/badge/Paper%20%7C%20Folia%20%7C%20Spigot-1.21.4%2B-blue" alt="Paper | Folia | Spigot 1.21.4+">
+  <img src="https://img.shields.io/badge/Java-21%2B-orange" alt="Java 21+">
   <a href="https://github.com/pcxgg/PackMerger/releases/latest"><img src="https://img.shields.io/github/v/release/pcxgg/PackMerger?color=green&label=latest&include_prereleases" alt="Latest release"></a>
   <a href="https://github.com/pcxgg/PackMerger"><img src="https://img.shields.io/github/stars/pcxgg/PackMerger?style=flat&color=yellow" alt="Stars"></a>
 </p>
@@ -42,15 +42,25 @@ A Paper plugin that merges multiple Minecraft resource packs into a single pack,
 - **Plugin API + Bukkit events** — other plugins add their own pack with `PackMergerApi.registerPack` (removed automatically when they disable), contribute lazily from `PackMergerCollectPacksEvent`, and react to `PackMergedEvent`, `PackUploadedEvent`, `PackValidationFailedEvent`, etc. without log-scraping
 - **Copy the merged pack elsewhere** — `merge.output-copy-to` drops a copy of every merged zip into folders you choose
 - **`/pm verbose on|off`** — toggle debug logging at runtime; the choice is saved to `config.yml`
-- **Brigadier commands** — full tab completion via Paper's command API
+- **Brigadier commands** — full tab completion via Paper's command API (on Spigot, the same command tree as a Bukkit command with tab completion)
 - **Lean jar + on-demand S3 SDK** — the shipped jar is ~360 KB. MinIO and its S3-SDK transitive closure are downloaded from Maven Central only when an S3 provider is configured, off the main thread, into `plugins/PackMerger/libraries/`, and verified against SHA-256. Cached across restarts. Without S3 configured Maven Central is never contacted; if the download fails, only S3 uploads fail (with the reason) and the plugin keeps working.
 - **Update check** — polls `versions.json` in the repo on enable and surfaces new releases in the console and to admins on join. Advisory only; the plugin never auto-downloads.
 
 ## Requirements
 
-- **Paper 26.1+** (compiled against the 26.1.2 API so one jar runs on 26.1, 26.2 and 26.3; tested on 26.3) or **Folia** 26.1+
-- **Java 25** or newer
-- `folia-supported: true` in plugin.yml — every scheduler call routes through Paper/Folia's region-aware APIs so the plugin runs without `UnsupportedOperationException`s on Folia
+One jar runs on all of these (`api-version: 1.21.4`):
+
+| Server | Versions | Tested |
+|---|---|---|
+| **Paper** | 1.21.4 through 26.3 | full e2e suite on 26.3; smoke test on 1.21.4 |
+| **Folia** | 1.21.4 through 26.3 | smoke test on 26.3 |
+| **Spigot** | 1.21.4 through 26.3 | smoke test on 26.3 |
+
+- **Java 21** or newer (whatever the server version needs: Java 21 for 1.21.x, Java 25 for 26.x)
+- The plugin is compiled against the Paper 1.21.4 API for its Paper/Folia layer and against the Spigot 1.21.4 API for everything else, so it uses no API newer than the oldest supported release.
+- **Folia:** `folia-supported: true` — every scheduler call routes through Paper/Folia's region-aware APIs, and every player is touched on its own region.
+- **Spigot:** Spigot has no Adventure, so the jar carries adventure-platform-bukkit and MiniMessage (about 1 MB) and loads them in its own isolated classloader on Spigot only; on Paper and Folia the server's Adventure is used. Commands are a Bukkit command with the same tree and tab completion.
+- The smoke tests cover enabling, the first merge and upload, offering the pack to a joining bot and tracking its status, and `/pm status`. The rest of the feature set is exercised on Paper 26.3 only.
 
 ## Installation
 
@@ -73,7 +83,7 @@ The shaded jar (with all dependencies bundled) is output to:
 packmerger-plugin/build/libs/packmerger-plugin-1.2.0.jar
 ```
 
-Requires Java 25 to compile.
+Requires JDK 25 to compile (the bytecode targets Java 21).
 
 ### End-to-end tests
 
@@ -105,6 +115,18 @@ Ports are overridable so several checkouts can run the suite at once:
 `-Pe2ePort=25580 -Pe2eRconPort=25590 -Pe2eHttpPort=25581` (or the matching `ORG_GRADLE_PROJECT_e2e*`
 environment variables). The fixture packs declare `min_format` 84 / `max_format` 97, so the
 same suite also runs on 26.1.2 by changing `minecraftVersion` in `packmerger-plugin/build.gradle`.
+
+Smoke environments for the other platforms run `smoke.spec.ts` only and are not part of
+`plugwrightTest`:
+
+```bash
+./gradlew :packmerger-plugin:plugwrightTestPaper1214   # Paper 1.21.4, ports 25570/25580/28570
+./gradlew :packmerger-plugin:plugwrightTestFolia       # Folia 26.3 (downloaded from fill.papermc.io), 25575/25585/28575
+./gradlew :packmerger-plugin:plugwrightTestSpigot      # Spigot 26.3, 25586/25596/28586
+```
+
+The Spigot server is built with BuildTools on first use (a few minutes; cached under
+`src/test/e2e/generated/spigot-buildtools/`), or pass `-PspigotJar=/path/to/spigot-26.3.jar`.
 
 CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suite.
 Even so, every Gradle invocation resolves the plugwright Gradle plugin, so each job first runs

@@ -4,6 +4,17 @@ All notable changes to PackMerger are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.4.0] - Unreleased
+
+### Added
+- **Paper 1.21.4 and newer.** The plugin is compiled against the Paper 1.21.4 API for Java 21 (`api-version: 1.21.4`), so one jar runs on Paper and Folia 1.21.4 through 26.3.
+- **Spigot support.** A platform layer chosen at startup: on Paper and Folia nothing changes (native Adventure, Brigadier, region-aware schedulers); on Spigot the jar uses its bundled adventure-platform-bukkit and MiniMessage (loaded in PackMerger's isolated classloader, on Spigot only), Bukkit's resource-pack API (`addResourcePack`/`removeResourcePack` by pack id, so other plugins' packs stay applied), a Bukkit command with the same subcommands and tab completion, and the Bukkit scheduler. Smoke-tested on Spigot 26.3.
+- E2E smoke environments for Paper 1.21.4, Folia 26.3 and Spigot 26.3 (`plugwrightTestPaper1214`, `plugwrightTestFolia`, `plugwrightTestSpigot`).
+
+### Changed
+- Folia: the `notify` on-new-pack broadcast and the admin hosting alert check permissions and send messages on each player's own region instead of an upload thread.
+- Hot reload: running out of OS file-watch handles (Linux inotify limits) is logged as a warning that names the sysctl settings, not as an error with a stack trace.
+
 ## [1.3.1] - Unreleased
 
 Availability and safety fixes. No new settings beyond `merge.limits` (config-version 7).

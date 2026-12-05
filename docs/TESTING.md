@@ -38,12 +38,15 @@ Highest-value targets once a harness exists:
 
 ## Manual smoke test (per release)
 
-Run against a real server before tagging a release. The plugin advertises
-`folia-supported: true`, so smoke-test on **both Paper and Folia**.
+Run against a real server before tagging a release. One jar targets Paper, Folia and
+Spigot 1.21.4 through 26.3, so smoke-test on **Paper, Folia and Spigot**. The automated
+smoke environments (`plugwrightTestPaper1214`, `plugwrightTestFolia`, `plugwrightTestSpigot`,
+see the README) cover enable, first publish, a joining player's pack and `/pm status`;
+the steps below cover the rest.
 
 ### Paper
 
-1. Drop the shaded jar in `plugins/`, start a Paper **26.3** server (Java 25; the jar is compiled against the 26.1.2 API and must also be checked on a 26.1.2 server).
+1. Drop the shaded jar in `plugins/`, start a Paper **26.3** server (Java 25), and again a Paper **1.21.4** server (Java 21; the jar is compiled against the 1.21.4 API).
 2. Confirm enable: console shows `PackMerger enabled!` and (at `log-level: debug`)
    the pack-format registry line reporting the server's Minecraft version.
 3. `/pm status` — reports the current merged pack + URL.
@@ -63,6 +66,26 @@ Repeat the above on a Folia build of the same version. Pay attention to:
   cancelled cleanly (no console error).
 - **`/pm` commands and the 5-minute cache save**: run on the async scheduler;
   confirm no `BukkitScheduler`-on-Folia exceptions appear.
+- **`on-new-pack.action: notify`** and the admin hosting alert: sent from an upload
+  thread, each player is checked and messaged on its own region.
+
+Folia audit (1.4.0): every scheduler call goes through `platform.Scheduler`, which on
+Paper/Folia uses only the async, global-region and entity schedulers; every Bukkit call
+on a player runs on `runForPlayer`/`runForPlayerLater` (the player's region); events are
+handled on the thread that fires them; PackMerger's own API events are async except
+`PackSentToPlayerEvent`, fired on the player's region. The proxy relay reads a player's
+registered channels from the global region before hopping to that player's region to send,
+a read-only race that is harmless.
+
+### Spigot
+
+Repeat the Paper steps on a Spigot server (build it with BuildTools). Also check:
+
+- The console shows `Spigot detected: using PackMerger's bundled Adventure (18 jars)` on load,
+  and coloured `[PackMerger]` log lines.
+- `/pm` and `/packmerger` tab-complete subcommands and online player names; `/pm apply @a` works.
+- `distribution.prompt-message` shows on the client's pack prompt (sent as legacy text on Spigot).
+- `distribution.required` + `enforce-required` kicks a decliner with the configured message.
 
 ### Bedrock / Geyser (when `bedrock.enabled: true`)
 
