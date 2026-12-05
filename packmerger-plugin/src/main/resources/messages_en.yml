@@ -4,6 +4,9 @@
 
 # Reload
 reload.starting: "<yellow>Reloading PackMerger...</yellow>"
+reload.complete: "<green>Configuration reloaded.</green> <gray>Re-merging...</gray>"
+reload.already-running: "<red>A reload is already in progress.</red>"
+reload.failed: "<red>Reload failed: {error}</red>"
 
 # Validate
 validate.no-pack: "<red>No merged pack found. Run a merge first.</red>"

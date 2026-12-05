@@ -917,9 +917,52 @@ public class PackMergerBootstrap implements PackMergerApi {
         }
     }
 
+    /** Serialises {@code /pm reload} and keeps it off the main thread. */
+    private final ReloadGate reloadGate = new ReloadGate();
+
+    /**
+     * {@code /pm reload}: runs {@link #reload()} on the async scheduler, tells
+     * {@code sender} when the config is reloaded (or why it failed), then starts a merge
+     * whose progress goes to {@code sender} as for {@code /pm merge}. A reload requested
+     * while one is running is refused with a message.
+     *
+     * @return a future that completes once the reload (not the merge) finished, with
+     *         {@code false} if it was refused or failed
+     */
+    public CompletableFuture<Boolean> reloadAsync(org.bukkit.command.CommandSender sender) {
+        CompletableFuture<Void> reloaded;
+        try {
+            reloaded = reloadGate.submit(task -> Bukkit.getAsyncScheduler().runNow(loader, t -> task.run()),
+                    this::reload);
+        } catch (RuntimeException e) {
+            logger.error("Could not start the reload: " + e.getMessage());
+            if (sender != null) sender.sendMessage(messageManager.getMessage("reload.failed", "error", e.getMessage()));
+            return CompletableFuture.completedFuture(false);
+        }
+        if (reloaded == null) {
+            if (sender != null) sender.sendMessage(messageManager.getMessage("reload.already-running"));
+            return CompletableFuture.completedFuture(false);
+        }
+        return reloaded.handle((ok, error) -> {
+            if (error != null) {
+                Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
+                        ? error.getCause() : error;
+                logger.error("Reload failed", cause);
+                if (sender != null) {
+                    sender.sendMessage(messageManager.getMessage("reload.failed", "error", String.valueOf(cause.getMessage())));
+                }
+                return false;
+            }
+            if (sender != null) sender.sendMessage(messageManager.getMessage("reload.complete"));
+            if (loader.isEnabled()) mergeAndUpload(sender);
+            return true;
+        });
+    }
+
     /**
      * Performs a full reload: re-reads the config, re-initializes the upload provider,
-     * and restarts the file watcher. Called by the {@code /packmerger reload} command.
+     * and restarts the file watcher. Blocks on disk and network I/O: called off the main
+     * thread through {@link #reloadAsync}.
      *
      * <p>Also re-fetches any remote packs whose {@code refresh} policy is
      * {@code on-reload} (or {@code on-startup}) so a reload picks up origin
@@ -933,7 +976,13 @@ public class PackMergerBootstrap implements PackMergerApi {
         logger.setLevel(configManager.getLogLevel());
         if (distributor != null) distributor.reloadSettings();
         if (proxyLink != null) proxyLink.reloadSettings();
-        initUploadProvider();
+        // Not while an upload or a presigned-URL refresh uses the current provider.
+        publishLock.lock();
+        try {
+            initUploadProvider();
+        } finally {
+            publishLock.unlock();
+        }
         // Re-publish the existing output through the (re)initialised provider before the
         // re-merge, so the advertised URL keeps serving the current pack meanwhile.
         republishExistingAsync("reload");

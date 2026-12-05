@@ -163,8 +163,8 @@ public class PackMergerCommand {
     }
 
     /**
-     * Handles {@code /packmerger reload} — reloads the config and triggers a full
-     * merge-upload cycle.
+     * Handles {@code /packmerger reload} — reloads the config off the main thread, then
+     * triggers a full merge-upload cycle. The sender is told when each step finishes.
      *
      * @param ctx the Brigadier command context
      * @return 1 (success)
@@ -174,8 +174,7 @@ public class PackMergerCommand {
         MessageManager msg = plugin.getMessageManager();
         sender.sendMessage(msg.getMessage("reload.starting"));
 
-        plugin.reload();
-        plugin.mergeAndUpload(sender);
+        plugin.reloadAsync(sender);
 
         return 1;
     }
