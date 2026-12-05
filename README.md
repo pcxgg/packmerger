@@ -193,11 +193,16 @@ merge:
     strip-junk-files: true       # Remove .DS_Store, Thumbs.db, __MACOSX, .git, etc.
     compression-level: 6         # ZIP compression (0-9, default 6)
     size-warning-mb: 100         # Warn if output exceeds this size (0 = disabled)
+    minify-json: false           # Rewrite .json/.mcmeta without whitespace (strict JSON only)
+    prune-orphans: false         # Drop unreferenced textures/sounds of your own namespaces
+    store-precompressed: false   # Store PNG/OGG uncompressed (they are compressed already)
   hot-reload:
     enabled: true                # Watch packs/ (and the folders inside it) for changes
     debounce-seconds: 5          # Wait this long after last change before merging
   output-copy-to: []             # Folders (relative to plugins/, or absolute) that get a copy of every merged zip
 ```
+
+The three output switches (config-version 9) are off by default; with any of them on the zip is still deterministic, and each merge logs (and tells the sender) what it saved. `minify-json` leaves a file alone when it is not strict JSON. `prune-orphans` uses the orphan scan of `validation.detect-orphans` but never removes anything in the `minecraft` namespace, inside overlay directories, or in texture folders the game or a plugin addresses by path (`entity`, `gui`, `painting`, `particle`, `mob_effect`, `trims`, `colormap`, `misc`, `environment`, `map`, `effect`, `models`); a plugin that shows a texture of its own namespace that no model, font or atlas points at would lose it, so check `/pm diff` after turning it on.
 
 `output-copy-to` is for serving the pack with something else (a web server folder, another plugin): after each merge the zip is written to a temp file in every listed folder and moved into place. A folder inside `packs/` is refused, since it would be merged again.
 

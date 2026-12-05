@@ -38,7 +38,7 @@ public class ConfigManager {
      * so {@link #load()} can surface a one-line notice on older configs (we never
      * rewrite the file, since it carries operator comments).
      */
-    private static final int CURRENT_CONFIG_VERSION = 8;
+    private static final int CURRENT_CONFIG_VERSION = 9;
 
     /** Default kick message for {@code distribution.enforce-required}. */
     static final String DEFAULT_KICK_MESSAGE =
@@ -305,6 +305,10 @@ public class ConfigManager {
     /** How many top-by-size orphan entries to include in the summary report. */
     private int orphanReportLimit;
 
+    /** {@code merge.optimization.minify-json / prune-orphans / store-precompressed}. */
+    private sh.pcx.packmerger.merge.OutputOptimizer.Options outputOptimization =
+            sh.pcx.packmerger.merge.OutputOptimizer.Options.NONE;
+
     // -------------------------------------------------------------------------
     // Logging
     // -------------------------------------------------------------------------
@@ -417,6 +421,10 @@ public class ConfigManager {
         stripJunkFiles = config.getBoolean("merge.optimization.strip-junk-files", true);
         compressionLevel = config.getInt("merge.optimization.compression-level", 6);
         sizeWarningMb = config.getInt("merge.optimization.size-warning-mb", 100);
+        outputOptimization = new sh.pcx.packmerger.merge.OutputOptimizer.Options(
+                config.getBoolean("merge.optimization.minify-json", false),
+                config.getBoolean("merge.optimization.prune-orphans", false),
+                config.getBoolean("merge.optimization.store-precompressed", false));
         hotReloadEnabled = config.getBoolean("merge.hot-reload.enabled", true);
         hotReloadDebounceSeconds = config.getInt("merge.hot-reload.debounce-seconds", 5);
         if (config.isList("merge.output-copy-to")) {
@@ -947,6 +955,9 @@ public class ConfigManager {
 
     /** @return how many top-by-size orphans to include in the summary (default 20) */
     public int getOrphanReportLimit() { return orphanReportLimit; }
+
+    /** @return the {@code merge.optimization} output passes */
+    public sh.pcx.packmerger.merge.OutputOptimizer.Options getOutputOptimization() { return outputOptimization; }
 
     // -------------------------------------------------------------------------
     // Getters — Logging

@@ -11,7 +11,7 @@
 # startup if this is older than the plugin expects, so you know to review the
 # latest config.yml for newly added options. Missing keys always fall back to
 # safe defaults, so upgrades never break — this is purely informational.
-config-version: 8
+config-version: 9
 
 # =============================================================================
 # Server Identity
@@ -328,6 +328,39 @@ merge:
     # Valid values: 0 (disabled) or any positive integer
     # Default: 100
     size-warning-mb: 100
+
+    # The three switches below shrink the merged output. All are off by default,
+    # and the zip stays deterministic with any of them on (the same input gives
+    # the same SHA-1). The console prints what each merge saved
+    # ("Output optimisation: ..."). ADDED in config-version 9.
+
+    # Rewrite every .json and .mcmeta file without whitespace. The parsed content
+    # is unchanged; a file that is not strict JSON is left exactly as it was.
+    #
+    # Valid values: true, false
+    # Default: false
+    minify-json: false
+
+    # Remove textures and sounds that nothing in the merged pack references (the
+    # same scan as validation.detect-orphans). Only files reached through a pack
+    # reference are removed: never anything in the "minecraft" namespace, never
+    # texture folders the game or a plugin addresses by path (entity, gui,
+    # painting, particle, mob_effect, trims, colormap, misc, environment, map,
+    # effect, models), and never inside overlay directories. A plugin that shows a
+    # texture of its own namespace without any model, font or atlas pointing at it
+    # would lose it, which is why this is opt-in. /pm diff lists what went.
+    #
+    # Valid values: true, false
+    # Default: false
+    prune-orphans: false
+
+    # Store PNG and OGG files uncompressed in the zip. Both formats are already
+    # compressed, so deflating them again costs merge time for little or no gain;
+    # the zip can be slightly larger or smaller than with this off.
+    #
+    # Valid values: true, false
+    # Default: false
+    store-precompressed: false
 
   # ---- Size limits ----
   # The merge keeps every file of every pack in memory until the merged zip is

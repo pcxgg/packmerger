@@ -8,6 +8,7 @@ import java.io.OutputStream;
 import java.time.LocalDateTime;
 import java.util.Map;
 import java.util.TreeMap;
+import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -47,20 +48,52 @@ public final class DeterministicZip {
      * @param compressionLevel the deflate level (0-9)
      */
     public static void write(File outputFile, Map<String, byte[]> files, int compressionLevel) throws IOException {
+        write(outputFile, files, compressionLevel, false);
+    }
+
+    /**
+     * Like {@link #write(File, Map, int)}; with {@code storePrecompressed} PNG and OGG
+     * entries are STORED (they are compressed formats already, so deflating them again
+     * costs time for next to no gain). The output stays deterministic either way.
+     */
+    public static void write(File outputFile, Map<String, byte[]> files, int compressionLevel,
+                             boolean storePrecompressed) throws IOException {
         try (OutputStream out = new BufferedOutputStream(new FileOutputStream(outputFile))) {
-            write(out, files, compressionLevel);
+            write(out, files, compressionLevel, storePrecompressed);
         }
     }
 
     /** Stream variant of {@link #write(File, Map, int)}; the stream is finished but not closed. */
     public static void write(OutputStream out, Map<String, byte[]> files, int compressionLevel) throws IOException {
+        write(out, files, compressionLevel, false);
+    }
+
+    /** Stream variant of {@link #write(File, Map, int, boolean)}; the stream is finished but not closed. */
+    public static void write(OutputStream out, Map<String, byte[]> files, int compressionLevel,
+                             boolean storePrecompressed) throws IOException {
         ZipOutputStream zos = new ZipOutputStream(out);
         zos.setLevel(compressionLevel);
         for (Map.Entry<String, byte[]> e : new TreeMap<>(files).entrySet()) {
-            zos.putNextEntry(entry(e.getKey()));
+            ZipEntry entry = entry(e.getKey());
+            if (storePrecompressed && isPrecompressed(e.getKey())) {
+                byte[] data = e.getValue();
+                CRC32 crc = new CRC32();
+                crc.update(data);
+                entry.setMethod(ZipEntry.STORED);
+                entry.setSize(data.length);
+                entry.setCompressedSize(data.length);
+                entry.setCrc(crc.getValue());
+            }
+            zos.putNextEntry(entry);
             zos.write(e.getValue());
             zos.closeEntry();
         }
         zos.finish();
+    }
+
+    /** @return {@code true} for file types that are compressed already (PNG, OGG) */
+    public static boolean isPrecompressed(String path) {
+        String lower = path.toLowerCase(java.util.Locale.ROOT);
+        return lower.endsWith(".png") || lower.endsWith(".ogg");
     }
 }

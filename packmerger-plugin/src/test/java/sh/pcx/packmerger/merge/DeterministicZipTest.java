@@ -86,4 +86,40 @@ class DeterministicZipTest {
         DeterministicZip.write(b, changed, 6);
         assertNotEquals(sha1(a), sha1(b));
     }
+
+    @Test
+    void storePrecompressedStoresPngAndOggAndStaysDeterministic(@TempDir File tmp) throws Exception {
+        Map<String, byte[]> files = content(false);
+        files.put("assets/x/sounds/a.ogg", "ogg bytes ogg bytes ogg bytes".getBytes(StandardCharsets.UTF_8));
+        File a = new File(tmp, "a.zip");
+        File b = new File(tmp, "b.zip");
+        DeterministicZip.write(a, files, 6, true);
+        Thread.sleep(5);
+        Map<String, byte[]> reversed = new LinkedHashMap<>();
+        List<String> keys = new ArrayList<>(files.keySet());
+        java.util.Collections.reverse(keys);
+        for (String k : keys) reversed.put(k, files.get(k));
+        DeterministicZip.write(b, reversed, 6, true);
+        assertEquals(sha1(a), sha1(b));
+
+        try (ZipFile zf = new ZipFile(a)) {
+            assertEquals(ZipEntry.STORED, zf.getEntry("assets/minecraft/textures/item/a.png").getMethod());
+            assertEquals(ZipEntry.STORED, zf.getEntry("assets/x/sounds/a.ogg").getMethod());
+            assertEquals(ZipEntry.DEFLATED, zf.getEntry("pack.mcmeta").getMethod());
+            assertArrayEquals(files.get("assets/x/sounds/a.ogg"),
+                    zf.getInputStream(zf.getEntry("assets/x/sounds/a.ogg")).readAllBytes());
+        }
+    }
+
+    @Test
+    void withoutStorePrecompressedEverythingIsDeflated(@TempDir File tmp) throws Exception {
+        File a = new File(tmp, "a.zip");
+        DeterministicZip.write(a, content(false), 6, false);
+        try (ZipFile zf = new ZipFile(a)) {
+            assertEquals(ZipEntry.DEFLATED, zf.getEntry("assets/minecraft/textures/item/a.png").getMethod());
+        }
+        File legacy = new File(tmp, "legacy.zip");
+        DeterministicZip.write(legacy, content(false), 6);
+        assertEquals(sha1(a), sha1(legacy));
+    }
 }

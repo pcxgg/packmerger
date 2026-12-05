@@ -627,6 +627,11 @@ public class PackMergerBootstrap implements PackMergerApi {
 
                 lastMergeTime = LocalDateTime.now();
 
+                sh.pcx.packmerger.merge.OutputOptimizer.Result optimized = mergeEngine.getLastOptimization();
+                if (optimized != null && sender != null) {
+                    send(sender, messageManager.getMessage("merge.optimized", "detail", optimized.describe()));
+                }
+
                 // Packs that could not be read or broke a merge.limits cap were left out
                 // whole (the console has the reason); make sure the operator notices.
                 List<String> rejectedPacks = mergeEngine.getLastRejectedPacks();

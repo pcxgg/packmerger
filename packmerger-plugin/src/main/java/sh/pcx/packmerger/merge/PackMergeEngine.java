@@ -74,6 +74,9 @@ public class PackMergeEngine {
     /** Packs the most recent {@link #merge()} left out (unreadable, or over a merge.limits cap). */
     private volatile List<String> lastRejectedPacks = List.of();
 
+    /** What the output optimisation of the most recent merge did ({@code null} when it was off). */
+    private volatile OutputOptimizer.Result lastOptimization;
+
     /** Supplies the running Minecraft version (for the generated default pack.mcmeta). */
     private final Supplier<String> minecraftVersion;
 
@@ -238,12 +241,30 @@ public class PackMergeEngine {
         File outputFile = targetOverride != null ? targetOverride : plugin.getOutputFile();
         outputFile.getParentFile().mkdirs();
 
-        writeZip(outputFile, mergedFiles, config.getCompressionLevel());
+        // Step 6b: Optional output optimisation (merge.optimization; all off by default).
+        OutputOptimizer.Options optimization = config.getOutputOptimization();
+        OutputOptimizer.Result optimized = null;
+        if (optimization.minifyJson() || optimization.pruneOrphans()) {
+            optimized = OutputOptimizer.optimize(mergedFiles, optimization);
+            for (String path : optimized.pruned()) provenance.remove(path);
+        }
+        this.lastOptimization = optimized;
+
+        DeterministicZip.write(outputFile, mergedFiles, config.getCompressionLevel(), optimization.storePrecompressed());
 
         // Log the final file size for operator awareness
         long sizeBytes = outputFile.length();
         String sizeStr = formatSize(sizeBytes);
         logger.merge("Merged pack written: " + outputFile.getName() + " (" + sizeStr + ")");
+        if (optimized != null) {
+            logger.merge("Output optimisation: " + optimized.describe());
+            if (!optimized.pruned().isEmpty()) {
+                logger.debug("Pruned orphan files: " + optimized.pruned());
+            }
+        }
+        if (optimization.storePrecompressed()) {
+            logger.debug("PNG and OGG entries stored uncompressed (merge.optimization.store-precompressed)");
+        }
 
         // Warn if the pack exceeds the configured size threshold
         int warningMb = config.getSizeWarningMb();
@@ -283,6 +304,11 @@ public class PackMergeEngine {
      */
     public List<String> getLastRejectedPacks() {
         return lastRejectedPacks;
+    }
+
+    /** @return what {@code merge.optimization} did in the most recent merge, or {@code null} if it was off */
+    public OutputOptimizer.Result getLastOptimization() {
+        return lastOptimization;
     }
 
     /**
@@ -448,20 +474,6 @@ public class PackMergeEngine {
         }
 
         return ordered;
-    }
-
-    /**
-     * Writes a map of file paths and their contents to a zip archive. The output is
-     * deterministic (see {@link DeterministicZip}).
-     *
-     * @param outputFile       the zip file to create
-     * @param files            map of path &rarr; content bytes
-     * @param compressionLevel the ZIP compression level (0-9)
-     * @throws IOException if writing fails
-     */
-    private void writeZip(File outputFile, Map<String, byte[]> files, int compressionLevel) throws IOException {
-        // Fixed timestamps + sorted entries: identical content gives an identical SHA-1.
-        DeterministicZip.write(outputFile, files, compressionLevel);
     }
 
     /**

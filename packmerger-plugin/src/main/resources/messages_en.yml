@@ -81,4 +81,5 @@ merge.upload-complete: "<green>Merge and upload complete!</green> <gray>URL: {ur
 merge.upload-failed: "<red>Upload failed: {error}</red>"
 merge.complete-no-upload: "<green>Merge complete!</green> <gray>Auto-upload is disabled.</gray>"
 merge.failed: "<red>Merge failed: {error}</red>"
+merge.optimized: "<gray>Output optimisation: <white>{detail}</white></gray>"
 merge.packs-rejected: "<red>{count} pack(s) were left out of the merge: {packs}.</red> <gray>The console says why (unreadable, or over a merge.limits cap).</gray>"

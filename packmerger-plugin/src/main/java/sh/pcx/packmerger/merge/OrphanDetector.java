@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import com.google.gson.JsonSyntaxException;
+import com.google.gson.JsonParseException;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -72,41 +72,90 @@ public final class OrphanDetector {
      * @param topN how many entries to include in {@link OrphanReport#topLargest}
      */
     public static OrphanReport scan(ZipFile zf, int topN) throws IOException {
-        // Step 1: enumerate every candidate asset (png/ogg) with its size
-        Map<String, Long> candidates = new HashMap<>();
-        Set<String> allPaths = new HashSet<>();
+        Map<String, Long> sizes = new HashMap<>();
+        Map<String, ZipEntry> byPath = new HashMap<>();
         Enumeration<? extends ZipEntry> entries = zf.entries();
         while (entries.hasMoreElements()) {
             ZipEntry entry = entries.nextElement();
             if (entry.isDirectory()) continue;
             String path = entry.getName().replace('\\', '/');
-            allPaths.add(path);
+            sizes.put(path, entry.getSize() < 0 ? 0L : entry.getSize());
+            byPath.put(path, entry);
+        }
+        return scan(sizes, path -> {
+            try (InputStream is = zf.getInputStream(byPath.get(path))) {
+                return is.readAllBytes();
+            }
+        }, Set.of(), topN);
+    }
+
+    /**
+     * Scan an in-memory pack (path to bytes), e.g. the merged files before they are
+     * written ({@code merge.optimization.prune-orphans}).
+     */
+    public static OrphanReport scan(Map<String, byte[]> files, int topN) {
+        return scan(files, Set.of(), topN);
+    }
+
+    /**
+     * Like {@link #scan(Map, int)}, but JSON files inside the given overlay directories
+     * count as references too (an overlay's model may be the only user of a texture).
+     */
+    public static OrphanReport scan(Map<String, byte[]> files, Set<String> overlayDirs, int topN) {
+        Map<String, Long> sizes = new HashMap<>();
+        Map<String, byte[]> byPath = new HashMap<>();
+        for (Map.Entry<String, byte[]> e : files.entrySet()) {
+            String path = e.getKey().replace('\\', '/');
+            sizes.put(path, (long) e.getValue().length);
+            byPath.put(path, e.getValue());
+        }
+        try {
+            return scan(sizes, byPath::get, overlayDirs, topN);
+        } catch (IOException impossible) {
+            throw new IllegalStateException(impossible);
+        }
+    }
+
+    /** Reads one file's bytes by its (normalised) path. */
+    private interface Reader {
+        byte[] read(String path) throws IOException;
+    }
+
+    private static OrphanReport scan(Map<String, Long> sizes, Reader reader, Set<String> overlayDirs, int topN)
+            throws IOException {
+        // Step 1: enumerate every candidate asset (png/ogg) with its size
+        Map<String, Long> candidates = new HashMap<>();
+        Set<String> allPaths = new HashSet<>(sizes.keySet());
+        for (Map.Entry<String, Long> e : sizes.entrySet()) {
+            String path = e.getKey();
             if (path.endsWith(".png") || path.endsWith(".ogg")) {
-                candidates.put(path, entry.getSize() < 0 ? 0L : entry.getSize());
+                candidates.put(path, e.getValue());
             }
         }
 
         // Step 2: walk every JSON file and collect what it references
         Set<String> referenced = new HashSet<>();
-        entries = zf.entries();
-        while (entries.hasMoreElements()) {
-            ZipEntry entry = entries.nextElement();
-            if (entry.isDirectory()) continue;
-            String path = entry.getName().replace('\\', '/').toLowerCase();
+        for (String original : new java.util.TreeSet<>(sizes.keySet())) {
+            String path = stripOverlay(original, overlayDirs).toLowerCase();
             if (!path.endsWith(".json")) continue;
 
             JsonObject root;
-            try (InputStream is = zf.getInputStream(entry)) {
-                String content = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+            try {
+                String content = new String(reader.read(original), StandardCharsets.UTF_8);
                 JsonElement parsed = JsonParser.parseString(content);
                 if (!parsed.isJsonObject()) continue;
                 root = parsed.getAsJsonObject();
-            } catch (JsonSyntaxException e) {
+            } catch (JsonParseException e) {
                 // JSON validity is checked elsewhere; for orphan purposes, skip.
                 continue;
             }
 
-            collectReferences(path, root, referenced, allPaths);
+            try {
+                collectReferences(path, root, referenced, allPaths);
+            } catch (RuntimeException malformed) {
+                // A field of an unexpected type (e.g. an object where a string belongs):
+                // whatever was collected from this file before it is kept.
+            }
         }
 
         // Step 3: orphans = candidates - referenced
@@ -125,6 +174,14 @@ public final class OrphanDetector {
         if (topLargest.size() > topN) topLargest = new ArrayList<>(topLargest.subList(0, topN));
 
         return new OrphanReport(orphans, totalBytes, topLargest);
+    }
+
+    /** {@code <overlay>/assets/...} becomes {@code assets/...} for one of the given overlays. */
+    private static String stripOverlay(String path, Set<String> overlayDirs) {
+        for (String dir : overlayDirs) {
+            if (path.startsWith(dir + "/assets/")) return path.substring(dir.length() + 1);
+        }
+        return path;
     }
 
     private static void collectReferences(String path, JsonObject root, Set<String> out, Set<String> allPaths) {
