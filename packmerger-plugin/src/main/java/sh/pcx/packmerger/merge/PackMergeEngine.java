@@ -71,21 +71,11 @@ public class PackMergeEngine {
      */
     private MergeProvenance lastProvenance;
 
-    /**
-     * Filenames (lowercase) considered junk/OS metadata that should be stripped
-     * from the merged pack when the strip-junk-files option is enabled.
-     */
-    private static final Set<String> JUNK_FILES = Set.of(
-            ".ds_store", "thumbs.db", "desktop.ini", ".gitignore", ".gitattributes"
-    );
+    /** Packs the most recent {@link #merge()} left out (unreadable, or over a merge.limits cap). */
+    private volatile List<String> lastRejectedPacks = List.of();
 
-    /**
-     * Directory names (lowercase) considered junk that should be excluded
-     * entirely from the merged pack (e.g. macOS resource forks, git metadata).
-     */
-    private static final Set<String> JUNK_DIRS = Set.of(
-            "__macosx", ".git"
-    );
+    /** Supplies the running Minecraft version (for the generated default pack.mcmeta). */
+    private final Supplier<String> minecraftVersion;
 
     /**
      * Creates a new merge engine instance.
@@ -95,6 +85,7 @@ public class PackMergeEngine {
     public PackMergeEngine(PackMergerBootstrap plugin) {
         this.plugin = plugin;
         this.logger = plugin.getPluginLogger();
+        this.minecraftVersion = PackValidator::getMinecraftVersion;
         // Read on every merge so /pm reload applies a changed merge.model-policy.
         Supplier<ModelPolicy> modelPolicy = () -> plugin.getConfigManager().getModelPolicy();
         // Every assets/ pattern also matches the same path inside an overlay directory.
@@ -118,8 +109,8 @@ public class PackMergeEngine {
      * <ol>
      *   <li>Discover available packs in the packs folder (zips and directories)</li>
      *   <li>Build a priority-ordered pack list, factoring in per-server configs</li>
-     *   <li>Iterate packs from lowest to highest priority, merging files into memory</li>
-     *   <li>Apply JSON deep merge results back into the file map</li>
+     *   <li>Iterate packs from lowest to highest priority, merging files into memory
+     *       ({@link PackAssembler}; bounded by {@code merge.limits})</li>
      *   <li>Apply custom pack.mcmeta/pack.png overrides if present</li>
      *   <li>Generate a default pack.mcmeta if none exists</li>
      *   <li>Write the final zip to the output folder</li>
@@ -173,17 +164,25 @@ public class PackMergeEngine {
         File customMcmeta = new File(packsFolder, "pack.mcmeta");
         File customIcon = new File(packsFolder, "pack.png");
 
-        // Step 3: Merge all packs
-        // mergedFiles holds non-JSON (or non-mergeable) file contents keyed by normalized path
-        Map<String, byte[]> mergedFiles = new LinkedHashMap<>();
-        // mergedJson holds parsed JSON objects for files that get deep-merged instead of overwritten
-        Map<String, JsonObject> mergedJson = new LinkedHashMap<>();
-        // Provenance tracker: records which pack contributed each path
-        MergeProvenance.Builder provenance = new MergeProvenance.Builder();
+        // Step 3: Merge all packs. The assembler holds the output in memory (bounded by
+        // merge.limits) and applies each pack whole or not at all.
+        PackAssembler assembler = new PackAssembler(mergeStrategies, config.getMergeLimits(),
+                config.isStripJunkFiles(), new PackAssembler.Log() {
+                    @Override
+                    public void warning(String message) {
+                        logger.warning(message);
+                    }
+
+                    @Override
+                    public void debug(String message) {
+                        logger.debug(message);
+                    }
+                });
+        List<String> rejected = new ArrayList<>();
 
         // Process packs in REVERSE order (lowest priority first) so that higher-priority
-        // packs overwrite lower-priority ones via map.put() for non-JSON files, or take
-        // precedence in JSON deep merge operations
+        // packs overwrite lower-priority ones for plain files, or take precedence in the
+        // JSON merge strategies
         for (int i = orderedPacks.size() - 1; i >= 0; i--) {
             String packName = orderedPacks.get(i);
             File packFile = resolvePackFile(packsFolder, packName);
@@ -192,53 +191,41 @@ public class PackMergeEngine {
                 logger.warning("Pack not found: " + packName + " (skipping)");
                 continue;
             }
+            if (!packFile.isDirectory() && !packFile.getName().endsWith(".zip")) continue;
 
-            try {
-                int filesBefore = mergedFiles.size() + mergedJson.size();
-                if (packFile.isDirectory()) {
-                    mergeDirectory(packFile, packFile.toPath(), mergedFiles, mergedJson, config.isStripJunkFiles(), packName, provenance);
-                } else if (packFile.getName().endsWith(".zip")) {
-                    mergeZip(packFile, mergedFiles, mergedJson, config.isStripJunkFiles(), packName, provenance);
-                }
-                int filesAdded = (mergedFiles.size() + mergedJson.size()) - filesBefore;
-                logger.merge("Merged pack: " + packName + " (" + filesAdded + " new files)");
-            } catch (Exception e) {
-                logger.warning("Failed to read pack: " + packName + " (skipping)", e);
+            int filesBefore = assembler.fileCount();
+            PackAssembler.Result result = assembler.addPack(packName, packFile);
+            if (result.rejected()) {
+                logger.error("Pack left out of the merge: " + packName + " — " + result.rejection());
+                rejected.add(packName);
+                continue;
             }
+            logger.merge("Merged pack: " + packName + " (" + (assembler.fileCount() - filesBefore) + " new files)");
         }
+        this.lastRejectedPacks = List.copyOf(rejected);
 
-        // Step 4: Serialize merged JSON objects back into byte arrays and add them to mergedFiles
-        for (Map.Entry<String, JsonObject> entry : mergedJson.entrySet()) {
-            mergedFiles.put(entry.getKey(), JsonMerger.toJson(entry.getValue()).getBytes(StandardCharsets.UTF_8));
-        }
-
-        // Step 5: Apply custom overrides — these take precedence over everything
+        // Step 4: Apply custom overrides — these take precedence over everything
         if (customMcmeta.exists() && customMcmeta.isFile()) {
             logger.merge("Using custom pack.mcmeta from packs folder");
-            mergedFiles.put("pack.mcmeta", Files.readAllBytes(customMcmeta.toPath()));
-            provenance.recordExternal("pack.mcmeta", "<custom:pack.mcmeta>");
+            assembler.applyCustomMcmeta(Files.readAllBytes(customMcmeta.toPath()), "<custom:pack.mcmeta>");
         }
 
         if (customIcon.exists() && customIcon.isFile()) {
             logger.merge("Using custom pack.png from packs folder");
-            mergedFiles.put("pack.png", Files.readAllBytes(customIcon.toPath()));
-            provenance.recordExternal("pack.png", "<custom:pack.png>");
+            assembler.putExternal("pack.png", Files.readAllBytes(customIcon.toPath()), "<custom:pack.png>");
         }
 
-        // Step 6: Ensure a pack.mcmeta exists — Minecraft requires it for valid resource packs
-        if (!mergedFiles.containsKey("pack.mcmeta")) {
-            logger.merge("No pack.mcmeta found, generating default");
-            // pack_format 46 corresponds to Minecraft 1.21.4+
-            String defaultMcmeta = """
-                    {
-                      "pack": {
-                        "pack_format": 46,
-                        "description": "Merged resource pack by PackMerger"
-                      }
-                    }""";
-            mergedFiles.put("pack.mcmeta", defaultMcmeta.getBytes(StandardCharsets.UTF_8));
-            provenance.recordExternal("pack.mcmeta", "<generated:default>");
+        // Step 5: Ensure a pack.mcmeta exists — Minecraft requires it for valid resource
+        // packs. The format is the running server's, so the generated file is not
+        // reported (or shown to players) as made for another version.
+        int defaultFormat = PackFormatRegistry.formatOrNewest(minecraftVersion.get());
+        if (assembler.ensurePackMcmeta(defaultFormat)) {
+            logger.merge("No pack.mcmeta found, generating default (pack format " + defaultFormat + ")");
         }
+
+        // Step 6: Serialize merged JSON objects back into bytes
+        Map<String, byte[]> mergedFiles = assembler.finish();
+        MergeProvenance.Builder provenance = assembler.provenance();
 
         if (mergedFiles.isEmpty()) {
             logger.warning("No files to merge after processing all packs");
@@ -288,6 +275,14 @@ public class PackMergeEngine {
      */
     public MergeProvenance getLastProvenance() {
         return lastProvenance;
+    }
+
+    /**
+     * @return the packs the most recent merge left out because they could not be read
+     *         or broke a {@code merge.limits} cap (empty when every pack was merged)
+     */
+    public List<String> getLastRejectedPacks() {
+        return lastRejectedPacks;
     }
 
     /**
@@ -453,256 +448,6 @@ public class PackMergeEngine {
         }
 
         return ordered;
-    }
-
-    /**
-     * Merges all files from a zip archive into the merge maps.
-     *
-     * @param zipFile    the zip file to read
-     * @param mergedFiles map of normalized path &rarr; file bytes for non-mergeable files
-     * @param mergedJson  map of normalized path &rarr; parsed JSON for deep-mergeable files
-     * @param stripJunk   whether to skip junk/hidden files
-     * @throws IOException if reading the zip fails
-     */
-    private void mergeZip(File zipFile, Map<String, byte[]> mergedFiles, Map<String, JsonObject> mergedJson, boolean stripJunk,
-                          String packName, MergeProvenance.Builder provenance) throws IOException {
-        try (ZipFile zf = new ZipFile(zipFile)) {
-            // Detect if all entries share a common root folder prefix (e.g. "MyPack/assets/...")
-            // Many third-party packs are zipped with a wrapper folder that needs stripping
-            String rootPrefix = detectRootPrefix(zf);
-            if (rootPrefix != null) {
-                logger.debug("Stripping root folder prefix '" + rootPrefix + "' from " + zipFile.getName());
-            }
-
-            Enumeration<? extends ZipEntry> entries = zf.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                if (entry.isDirectory()) continue;
-
-                String path = normalizePath(entry.getName());
-                if (path.isEmpty()) continue;
-
-                // Strip the root folder prefix if one was detected
-                if (rootPrefix != null) {
-                    if (path.startsWith(rootPrefix)) {
-                        path = path.substring(rootPrefix.length());
-                    }
-                    if (path.isEmpty()) continue;
-                }
-
-                // Optionally strip OS metadata and hidden files
-                if (stripJunk && isJunkFile(path)) {
-                    logger.debug("Stripping junk: " + path);
-                    continue;
-                }
-
-                byte[] data;
-                try (InputStream is = zf.getInputStream(entry)) {
-                    data = is.readAllBytes();
-                }
-
-                processFile(path, data, mergedFiles, mergedJson, packName, provenance);
-            }
-        }
-    }
-
-    /**
-     * Detects whether all entries in a zip share a common root folder prefix.
-     *
-     * <p>Many resource packs are zipped with a wrapper directory (e.g. the zip contains
-     * {@code MyPack/assets/...} instead of {@code assets/...}). This method detects that
-     * pattern by checking if any entry starts with {@code assets/} or {@code pack.mcmeta}
-     * at the root level. If not, it looks for a single common top-level directory that
-     * contains those files and returns it as the prefix to strip.</p>
-     *
-     * @param zf the zip file to inspect
-     * @return the root prefix to strip (e.g. {@code "MyPack/"}), or {@code null} if no stripping is needed
-     */
-    private String detectRootPrefix(ZipFile zf) {
-        boolean hasRootAssets = false;
-        boolean hasRootMcmeta = false;
-        Set<String> topLevelDirs = new HashSet<>();
-
-        Enumeration<? extends ZipEntry> entries = zf.entries();
-        while (entries.hasMoreElements()) {
-            ZipEntry entry = entries.nextElement();
-            String name = normalizePath(entry.getName());
-            if (name.isEmpty()) continue;
-
-            // Check if assets/ or pack.mcmeta exist at the root level
-            if (name.startsWith("assets/") || name.equals("assets")) {
-                hasRootAssets = true;
-            }
-            if (name.equals("pack.mcmeta")) {
-                hasRootMcmeta = true;
-            }
-
-            // Track top-level directories
-            int slash = name.indexOf('/');
-            if (slash > 0) {
-                topLevelDirs.add(name.substring(0, slash));
-            }
-        }
-
-        // If assets/ or pack.mcmeta exist at root, no stripping needed
-        if (hasRootAssets || hasRootMcmeta) {
-            return null;
-        }
-
-        // If there's exactly one top-level directory, check if it contains assets/ or pack.mcmeta
-        if (topLevelDirs.size() == 1) {
-            String prefix = topLevelDirs.iterator().next() + "/";
-            entries = zf.entries();
-            while (entries.hasMoreElements()) {
-                ZipEntry entry = entries.nextElement();
-                String name = normalizePath(entry.getName());
-                if (name.startsWith(prefix + "assets/") || name.equals(prefix + "pack.mcmeta")) {
-                    return prefix;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    /**
-     * Merges all files from an unzipped pack directory into the merge maps.
-     *
-     * @param baseDir     the root directory of the pack
-     * @param basePath    the root path used to compute relative paths
-     * @param mergedFiles map of normalized path &rarr; file bytes for non-mergeable files
-     * @param mergedJson  map of normalized path &rarr; parsed JSON for deep-mergeable files
-     * @param stripJunk   whether to skip junk/hidden files
-     * @throws IOException if walking the directory tree fails
-     */
-    private void mergeDirectory(File baseDir, Path basePath, Map<String, byte[]> mergedFiles, Map<String, JsonObject> mergedJson, boolean stripJunk,
-                                String packName, MergeProvenance.Builder provenance) throws IOException {
-        try (var stream = Files.walk(basePath)) {
-            stream.filter(Files::isRegularFile).forEach(filePath -> {
-                try {
-                    String relativePath = normalizePath(basePath.relativize(filePath).toString());
-                    if (relativePath.isEmpty()) return;
-
-                    if (stripJunk && isJunkFile(relativePath)) {
-                        logger.debug("Stripping junk: " + relativePath);
-                        return;
-                    }
-
-                    byte[] data = Files.readAllBytes(filePath);
-                    processFile(relativePath, data, mergedFiles, mergedJson, packName, provenance);
-                } catch (IOException e) {
-                    logger.warning("Failed to read file: " + filePath, e);
-                }
-            });
-        }
-    }
-
-    /**
-     * Routes a single file into the appropriate merge map based on its path.
-     *
-     * <p>If any registered {@link MergeStrategy} matches the path, the file is parsed
-     * as JSON and handled by that strategy. Otherwise it uses simple overwrite
-     * semantics — the higher-priority pack's version wins.</p>
-     *
-     * @param path        the normalized file path within the resource pack
-     * @param data        the raw file content bytes
-     * @param mergedFiles map for non-mergeable files (overwrite semantics)
-     * @param mergedJson  map for deep-mergeable JSON files
-     */
-    private void processFile(String path, byte[] data, Map<String, byte[]> mergedFiles, Map<String, JsonObject> mergedJson,
-                             String packName, MergeProvenance.Builder provenance) {
-        MergeStrategy strategy = findStrategy(path);
-        if (strategy == null) {
-            // Non-JSON or non-mergeable file: higher priority replaces lower priority (last write wins)
-            mergedFiles.put(path, data);
-            provenance.record(path, packName, null, false);
-            return;
-        }
-
-        String content = new String(data, StandardCharsets.UTF_8);
-        JsonObject newJson = JsonMerger.parseJson(content);
-        if (newJson == null) {
-            // Invalid JSON in a mergeable path — fall back to raw overwrite with a warning
-            logger.warning("Invalid JSON in mergeable file (using raw): " + path);
-            mergedFiles.put(path, data);
-            provenance.record(path, packName, null, false);
-            return;
-        }
-
-        JsonObject existing = mergedJson.get(path);
-        if (existing != null) {
-            // Already saw this file from a lower-priority pack — apply strategy merge.
-            // Warnings and notes go to the console and into the provenance record,
-            // so /pm inspect shows which packs collided and what was rewritten.
-            MergeContext ctx = new MergeContext(path, packName, provenance.winnerOf(path),
-                    msg -> {
-                        logger.warning(msg);
-                        provenance.note(path, msg);
-                    },
-                    msg -> {
-                        logger.debug("Merge note for " + path + ": " + msg);
-                        provenance.note(path, msg);
-                    });
-            mergedJson.put(path, strategy.merge(newJson, existing, ctx));
-            provenance.record(path, packName, strategy.name(), true);
-            logger.debug("JSON merged (" + strategy.name() + "): " + path);
-        } else {
-            // First occurrence — store as-is
-            mergedJson.put(path, newJson);
-            provenance.record(path, packName, strategy.name(), false);
-        }
-    }
-
-    /**
-     * Finds the first registered strategy that matches the given path, or {@code null}
-     * if no strategy applies (in which case the file uses simple overwrite semantics).
-     */
-    private MergeStrategy findStrategy(String path) {
-        for (MergeStrategy s : mergeStrategies) {
-            if (s.matches(path)) return s;
-        }
-        return null;
-    }
-
-    /**
-     * Determines whether a file should be treated as junk and stripped from the output.
-     *
-     * <p>Junk includes hidden/dot files, OS metadata files (.DS_Store, Thumbs.db,
-     * desktop.ini), version control files (.gitignore, .gitattributes), and files
-     * inside junk directories (__MACOSX, .git).</p>
-     *
-     * @param path the normalized file path to check
-     * @return {@code true} if the file is junk
-     */
-    private boolean isJunkFile(String path) {
-        String lower = path.toLowerCase().replace('\\', '/');
-        String fileName = lower.contains("/") ? lower.substring(lower.lastIndexOf('/') + 1) : lower;
-
-        // Hidden/dot files (e.g. .gitkeep, .hidden)
-        if (fileName.startsWith(".")) return true;
-
-        // Well-known OS metadata and VCS files
-        if (JUNK_FILES.contains(fileName)) return true;
-
-        // Check if any directory component in the path is a known junk directory
-        String[] parts = lower.split("/");
-        for (String part : parts) {
-            if (JUNK_DIRS.contains(part)) return true;
-        }
-
-        return false;
-    }
-
-    /**
-     * Normalizes a file path by converting backslashes to forward slashes and
-     * stripping leading slashes. This ensures consistent path keys across
-     * zip entries and directory walks regardless of OS.
-     *
-     * @param path the raw path string
-     * @return the normalized path
-     */
-    private String normalizePath(String path) {
-        return path.replace('\\', '/').replaceAll("^/+", "");
     }
 
     /**

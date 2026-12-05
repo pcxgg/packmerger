@@ -11,7 +11,7 @@
 # startup if this is older than the plugin expects, so you know to review the
 # latest config.yml for newly added options. Missing keys always fall back to
 # safe defaults, so upgrades never break — this is purely informational.
-config-version: 6
+config-version: 7
 
 # =============================================================================
 # Server Identity
@@ -328,6 +328,46 @@ merge:
     # Valid values: 0 (disabled) or any positive integer
     # Default: 100
     size-warning-mb: 100
+
+  # ---- Size limits ----
+  # The merge keeps every file of every pack in memory until the merged zip is
+  # written, so an oversized (or deliberately hostile, "zip bomb") pack could
+  # exhaust the server's memory. These caps bound it. A pack that breaks a cap is
+  # left out of the merge as a whole (never half-applied): the console names the
+  # pack, the cap and the file, /pm merge tells the sender, and the remaining
+  # packs are still merged. Sizes are uncompressed sizes. 0 disables a cap.
+  #
+  # ADDED in config-version 7. Configs without this section use the defaults.
+  limits:
+    # Largest single file inside a pack, in megabytes.
+    #
+    # Valid values: 0 (no limit) or any positive integer
+    # Default: 128
+    max-entry-size-mb: 128
+
+    # Largest total held by one merge, in megabytes: the files already merged
+    # plus the pack being added (files it would replace are not subtracted, so
+    # this is also the bound on memory while a pack is read). Raise it, together
+    # with the server's heap (-Xmx), for very large pack sets.
+    #
+    # Valid values: 0 (no limit) or any positive integer
+    # Default: 1024
+    max-total-size-mb: 1024
+
+    # Most files one merge may hold (also the most entries one pack may have).
+    #
+    # Valid values: 0 (no limit) or any positive integer
+    # Default: 200000
+    max-entries: 200000
+
+    # Largest download of one remote pack (remote-packs, plugin packs published
+    # by URL, packs other plugins register by URL), in megabytes. Downloads are
+    # streamed to disk and aborted once they pass this size; the previously
+    # cached copy, if any, keeps being used.
+    #
+    # Valid values: 0 (no limit) or any positive integer
+    # Default: 512
+    max-remote-download-mb: 512
 
   # ---- Hot Reload ----
   hot-reload:
@@ -754,14 +794,16 @@ validation:
   # merge time is usually what you want.
   #
   # Valid values:
-  #   "warn"  — log a WARNING but allow the merge (default)
+  #   "warn"  — log a WARNING but allow the merge (default). This is a warning
+  #             whatever the size of the mismatch; it never counts as an error.
   #   "error" — log an ERROR (counts toward validation errors, so with
   #             rollback-on-errors the broken pack is not shipped)
   #   "off"   — skip the check entirely
   #
   # The registry of MC version → expected pack_format is maintained inside the
   # plugin (PackFormatRegistry). If you're on a brand-new MC release that hasn't
-  # been added yet, the check silently skips so you don't get noise.
+  # been added yet, the check cannot run; PackMerger says so once in the console
+  # (and on startup) instead of skipping silently.
   #
   # Default: "warn"
   pack-format-check: "warn"
@@ -784,6 +826,15 @@ validation:
   # Whether non-critical warnings (missing textures, invalid JSON in non-
   # critical files) should also trigger rollback. Most operators want only
   # hard errors to block a ship, so warnings-only packs still go out.
+  #
+  # Missing-texture and missing-model warnings only cover references into
+  # your own namespaces. PackMerger has no index of the vanilla assets, so a
+  # "minecraft:" reference that the merged pack does not ship is assumed to be
+  # a vanilla texture/model and is not reported (it used to warn for every
+  # vanilla reference, which made this setting unusable). A typo in a
+  # "minecraft:" reference is therefore not caught.
+  # Orphan assets (detect-orphans below) are warnings too: with this on, turn
+  # detect-orphans off unless you want unused files to block a merge.
   #
   # Valid values: true, false
   # Default: false

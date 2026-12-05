@@ -231,11 +231,13 @@ public class PackMergerBootstrap implements PackMergerApi {
         // Initialize components in dependency order
         mergeEngine = new PackMergeEngine(this);
         validator = new PackValidator(this);
-        // Surface pack-format registry coverage vs. the running server so an
-        // operator can spot when the server is newer than the registry knows
-        // (which silently disables the pack_format drift check).
+        // Surface pack-format registry coverage vs. the running server: a server newer
+        // than the registry knows disables the pack_format drift check, which is
+        // logged once as a warning rather than left silent.
         logger.debug(sh.pcx.packmerger.merge.PackFormatRegistry.describe()
                 + "; server reports Minecraft " + Bukkit.getMinecraftVersion());
+        String formatNotice = sh.pcx.packmerger.merge.PackFormatRegistry.noticeOnce(Bukkit.getMinecraftVersion());
+        if (formatNotice != null) logger.warning(formatNotice);
         distributor = new PackDistributor(this);
         remotePackManager = new RemotePackManager(this);
         pluginPackManager = new PluginPackManager(this);
@@ -568,6 +570,15 @@ public class PackMergerBootstrap implements PackMergerApi {
                 }
 
                 lastMergeTime = LocalDateTime.now();
+
+                // Packs that could not be read or broke a merge.limits cap were left out
+                // whole (the console has the reason); make sure the operator notices.
+                List<String> rejectedPacks = mergeEngine.getLastRejectedPacks();
+                if (!rejectedPacks.isEmpty() && sender != null) {
+                    sender.sendMessage(messageManager.getMessage("merge.packs-rejected",
+                            "count", String.valueOf(rejectedPacks.size()),
+                            "packs", String.join(", ", rejectedPacks)));
+                }
 
                 // Fire PackMergeStartedEvent with the resolved pack order now that we
                 // know the merge produced output.

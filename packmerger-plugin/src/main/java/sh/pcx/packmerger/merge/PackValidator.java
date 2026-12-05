@@ -11,6 +11,7 @@ import java.util.zip.ZipFile;
 
 import sh.pcx.packmerger.PackMergerBootstrap;
 import sh.pcx.packmerger.PluginLogger;
+import sh.pcx.packmerger.merge.strategy.FontMergeStrategy;
 
 /**
  * Validates a merged resource pack zip for structural correctness and missing references.
@@ -25,7 +26,16 @@ import sh.pcx.packmerger.PluginLogger;
  *       the referenced {@code .png} files exist in the pack</li>
  *   <li><strong>Model references</strong> — blockstate files referencing models are checked to ensure
  *       the referenced model JSON files exist in the pack</li>
+ *   <li><strong>Font glyphs</strong> — a character defined by more than one provider of a font file
+ *       (only the first provider's glyph is drawn)</li>
  * </ol>
+ *
+ * <p><strong>Limit of the reference checks:</strong> the validator has no index of the vanilla
+ * assets, so it cannot tell a reference to a vanilla texture or model (which is fine) from a
+ * broken one in the {@code minecraft} namespace. References into the {@code minecraft} namespace
+ * that the merged pack does not ship are therefore assumed to be vanilla and are not reported;
+ * only references into other namespaces are checked. A typo in a {@code minecraft:} reference is
+ * not caught.</p>
  *
  * <p>Issues are categorized as errors (critical, pack may not work) or warnings (non-critical,
  * pack may have visual glitches). Results are logged to console and returned as a
@@ -39,11 +49,35 @@ import sh.pcx.packmerger.PluginLogger;
  */
 public class PackValidator {
 
-    /** Reference to the owning plugin for config access and logging. */
-    private final PackMergerBootstrap plugin;
+    /** The settings a validation run reads (config.yml {@code validation.*} and the server version). */
+    public interface Settings {
+        /** {@code validation.pack-format-check}: "warn", "error" or "off". */
+        String packFormatCheckMode();
 
-    /** Colored console logger. */
-    private final PluginLogger logger;
+        /** {@code validation.detect-orphans}. */
+        boolean detectOrphans();
+
+        /** {@code validation.orphan-report-limit}. */
+        int orphanReportLimit();
+
+        /** The running Minecraft version, e.g. {@code 26.1.2}. */
+        String minecraftVersion();
+    }
+
+    /** Where validation findings are logged (the plugin wires this to the console). */
+    public interface Log {
+        void info(String message);
+
+        void warning(String message);
+
+        void error(String message);
+
+        void debug(String message);
+    }
+
+    private final Settings settings;
+
+    private final Log logger;
 
     /**
      * Creates a new pack validator.
@@ -51,8 +85,57 @@ public class PackValidator {
      * @param plugin the owning PackMergerBootstrap plugin
      */
     public PackValidator(PackMergerBootstrap plugin) {
-        this.plugin = plugin;
-        this.logger = plugin.getPluginLogger();
+        this(new Settings() {
+            @Override
+            public String packFormatCheckMode() {
+                return plugin.getConfigManager().getPackFormatCheckMode();
+            }
+
+            @Override
+            public boolean detectOrphans() {
+                return plugin.getConfigManager().isDetectOrphans();
+            }
+
+            @Override
+            public int orphanReportLimit() {
+                return plugin.getConfigManager().getOrphanReportLimit();
+            }
+
+            @Override
+            public String minecraftVersion() {
+                return getMinecraftVersion();
+            }
+        }, consoleLog(plugin.getPluginLogger()));
+    }
+
+    /** Bukkit-free constructor (unit tests). */
+    PackValidator(Settings settings, Log logger) {
+        this.settings = settings;
+        this.logger = logger;
+    }
+
+    private static Log consoleLog(PluginLogger logger) {
+        return new Log() {
+            @Override
+            public void info(String message) {
+                logger.info(message);
+            }
+
+            @Override
+            public void warning(String message) {
+                logger.warning(message);
+            }
+
+            @Override
+            public void error(String message) {
+                logger.error(message);
+            }
+
+            @Override
+            public void debug(String message) {
+                logger.debug(message);
+            }
+        };
     }
 
     /**
@@ -105,7 +188,13 @@ public class PackValidator {
                 ZipEntry mcmetaEntry = zf.getEntry("pack.mcmeta");
                 try (InputStream is = zf.getInputStream(mcmetaEntry)) {
                     String content = new String(is.readAllBytes(), StandardCharsets.UTF_8);
-                    JsonObject mcmeta = JsonParser.parseString(content).getAsJsonObject();
+                    JsonElement parsed = JsonParser.parseString(content);
+                    if (!parsed.isJsonObject()) {
+                        // Valid JSON of the wrong shape (an array, a string, null): the
+                        // client cannot read it any more than a syntax error.
+                        throw new JsonSyntaxException("pack.mcmeta is not a JSON object");
+                    }
+                    JsonObject mcmeta = parsed.getAsJsonObject();
                     // Minecraft requires a "pack" object declaring its format: either the
                     // legacy "pack_format" or, since 1.21.9 (26.1 packs), "min_format" /
                     // "max_format", which make "pack_format" optional.
@@ -121,9 +210,9 @@ public class PackValidator {
                         // Check 1b: pack_format drift vs running server version
                         errors += checkPackFormat(mcmeta.getAsJsonObject("pack"), messages);
                     }
-                } catch (JsonSyntaxException e) {
+                } catch (JsonParseException | IllegalStateException e) {
                     errors++;
-                    String msg = "ERROR: pack.mcmeta contains invalid JSON";
+                    String msg = "ERROR: pack.mcmeta contains invalid JSON (it must be a JSON object)";
                     messages.add(msg);
                     logger.error("Validation: " + msg);
                 }
@@ -141,7 +230,7 @@ public class PackValidator {
                         String content = new String(is.readAllBytes(), StandardCharsets.UTF_8);
                         // Attempt to parse — throws JsonSyntaxException on invalid JSON
                         JsonParser.parseString(content);
-                    } catch (JsonSyntaxException e) {
+                    } catch (JsonParseException e) {
                         warnings++;
                         String msg = "WARNING: Invalid JSON: " + path + " — " + e.getMessage();
                         messages.add(msg);
@@ -172,8 +261,10 @@ public class PackValidator {
                                 // Skip variable references like #layer0 — these refer to
                                 // other texture slots within the same model, not actual files
                                 if (ref.startsWith("#")) continue;
-                                // Verify the referenced .png texture exists in the pack
-                                if (!textureExists(allPaths, ref)) {
+                                // Verify the referenced .png texture exists in the pack. A
+                                // minecraft: reference the pack does not ship is assumed to
+                                // be a vanilla texture (see the class comment).
+                                if (!isVanillaNamespace(ref) && !textureExists(allPaths, ref)) {
                                     warnings++;
                                     String msg = "WARNING: Model " + entry.getName() + " references missing texture: " + ref;
                                     messages.add(msg);
@@ -198,6 +289,21 @@ public class PackValidator {
                         // JSON syntax errors were already reported in Check 2
                     }
                 }
+
+                // Check 4b: a character defined by two providers of one font file
+                if (path.matches("assets/[^/]+/font/.+\\.json")) {
+                    try (InputStream is = zf.getInputStream(entry)) {
+                        String content = new String(is.readAllBytes(), StandardCharsets.UTF_8);
+                        String problem = fontGlyphCollisions(JsonParser.parseString(content));
+                        if (problem != null) {
+                            String msg = "WARNING: Font " + entry.getName() + ": " + problem;
+                            messages.add(msg);
+                            logger.debug("Validation: " + msg);
+                        }
+                    } catch (Exception e) {
+                        // JSON syntax errors were already reported in Check 2
+                    }
+                }
             }
 
         } catch (IOException e) {
@@ -209,9 +315,9 @@ public class PackValidator {
 
         // Check 5: Orphan asset detection (unreferenced textures/sounds in the output).
         // Reported as warnings so it never blocks shipping.
-        if (plugin.getConfigManager().isDetectOrphans()) {
+        if (settings.detectOrphans()) {
             try (ZipFile zf = new ZipFile(packFile)) {
-                int limit = plugin.getConfigManager().getOrphanReportLimit();
+                int limit = settings.orphanReportLimit();
                 OrphanDetector.OrphanReport report = OrphanDetector.scan(zf, limit);
                 if (report.count() > 0) {
                     messages.add("WARNING: " + report.count() + " orphan asset(s) in output (~"
@@ -249,23 +355,34 @@ public class PackValidator {
     /**
      * Compares the merged pack's {@code pack_format} to what the running Minecraft
      * version expects, honoring the {@code validation.pack-format-check} mode:
-     * {@code off} = skip entirely, {@code warn} = append a WARNING:, {@code error}
-     * = append an ERROR: and return 1 so the caller increments its error counter.
+     * {@code off} = skip entirely, {@code warn} = append a WARNING: whatever the size
+     * of the gap, {@code error} = append an ERROR: and return 1 so the caller
+     * increments its error counter.
+     *
+     * <p>{@code warn} never produces an error. It used to for a gap larger than one
+     * format, which with {@code rollback-on-errors} (on by default) discarded every
+     * merge after a server upgrade until each pack's pack.mcmeta was edited.</p>
      *
      * <p>Uses {@link PackFormatRegistry} as the source of truth for version →
-     * format mapping. If the server version isn't in the registry the check
-     * silently skips (no warning) so a new MC version doesn't spam false reports.</p>
+     * format mapping. If the server version isn't in the registry the check cannot
+     * run; that is logged once ({@link PackFormatRegistry#noticeOnce}). When the
+     * format is only assumed (a patch release newer than the registry), {@code error}
+     * mode reports a warning instead: an assumption must not block a merge.</p>
      *
      * @return number of errors emitted (0 or 1)
      */
     private int checkPackFormat(JsonObject packBlock, List<String> messages) {
-        String mode = plugin.getConfigManager().getPackFormatCheckMode();
+        String mode = settings.packFormatCheckMode();
         if (mode == null || mode.equalsIgnoreCase("off")) return 0;
 
         FormatDecl decl = resolveFormatDeclaration(packBlock);
         if (decl == null) return 0;  // no recognizable format info — can't check
 
-        String mcVersion = getMinecraftVersion();
+        String mcVersion = settings.minecraftVersion();
+        String notice = PackFormatRegistry.noticeOnce(mcVersion);
+        if (notice != null) logger.warning("Validation: " + notice);
+
+        PackFormatRegistry.Lookup lookup = PackFormatRegistry.lookup(mcVersion);
         PackFormatRegistry.Drift drift =
                 PackFormatRegistry.classify(decl.declaredFormat(), decl.supportedFormats(), mcVersion);
 
@@ -273,11 +390,12 @@ public class PackValidator {
             return 0;
         }
 
-        int expected = PackFormatRegistry.forMinecraftVersion(mcVersion);
+        boolean assumed = lookup.match() == PackFormatRegistry.Match.ASSUMED;
         String base = "pack format " + decl.declaredFormat() + " in pack.mcmeta doesn't match server "
-                + mcVersion + " (expected " + expected + ")";
+                + mcVersion + " (expected " + lookup.packFormat() + (assumed ? ", assumed from "
+                + lookup.matchedVersion() : "") + ")";
 
-        if (mode.equalsIgnoreCase("error") || drift == PackFormatRegistry.Drift.MAJOR) {
+        if (mode.equalsIgnoreCase("error") && !assumed) {
             String msg = "ERROR: " + base + " — " + drift.name().toLowerCase() + " drift";
             messages.add(msg);
             logger.error("Validation: " + msg);
@@ -288,6 +406,32 @@ public class PackValidator {
             logger.warning("Validation: " + msg);
             return 0;
         }
+    }
+
+    /**
+     * @return a description of the characters that more than one provider of a font
+     *         file defines (the client draws the first provider's glyph), or {@code null}
+     */
+    static String fontGlyphCollisions(JsonElement font) {
+        if (font == null || !font.isJsonObject()) return null;
+        JsonElement providers = font.getAsJsonObject().get("providers");
+        if (providers == null || !providers.isJsonArray()) return null;
+        Set<Integer> seen = new HashSet<>();
+        Set<Integer> colliding = new TreeSet<>();
+        for (JsonElement provider : providers.getAsJsonArray()) {
+            for (Integer glyph : FontMergeStrategy.glyphsOf(provider)) {
+                if (!seen.add(glyph)) colliding.add(glyph);
+            }
+        }
+        if (colliding.isEmpty()) return null;
+        return colliding.size() + " character(s) are defined by more than one provider ("
+                + FontMergeStrategy.describeGlyphs(colliding) + "); only the first provider's glyph is shown";
+    }
+
+    /** @return {@code true} if a {@code namespace:path} reference points into the vanilla namespace */
+    static boolean isVanillaNamespace(String ref) {
+        int colon = ref.indexOf(':');
+        return colon < 0 || ref.substring(0, colon).equals("minecraft");
     }
 
     /**
@@ -366,7 +510,7 @@ public class PackValidator {
      *         falling back to parsing {@code Bukkit.getBukkitVersion()} if
      *         the preferred method isn't available
      */
-    private static String getMinecraftVersion() {
+    static String getMinecraftVersion() {
         try {
             return Bukkit.getMinecraftVersion();
         } catch (NoSuchMethodError | NoClassDefFoundError e) {
@@ -484,7 +628,8 @@ public class PackValidator {
             JsonObject obj = element.getAsJsonObject();
             if (obj.has("model") && obj.get("model").isJsonPrimitive()) {
                 String modelRef = obj.get("model").getAsString();
-                if (!modelExists(allPaths, modelRef)) {
+                // A minecraft: model the pack does not ship is assumed to be vanilla.
+                if (!isVanillaNamespace(modelRef) && !modelExists(allPaths, modelRef)) {
                     String msg = "WARNING: Blockstate " + fileName + " references missing model: " + modelRef;
                     messages.add(msg);
                     logger.debug("Validation: " + msg);

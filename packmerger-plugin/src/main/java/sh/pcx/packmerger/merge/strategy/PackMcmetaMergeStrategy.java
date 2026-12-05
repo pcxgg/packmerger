@@ -74,7 +74,7 @@ public class PackMcmetaMergeStrategy implements MergeStrategy {
      * {@code supported_formats} / overlay {@code formats} (1.21.8). Newer clients
      * read {@code min_format}/{@code max_format}.
      */
-    static final int LAST_LEGACY_FORMAT = 64;
+    public static final int LAST_LEGACY_FORMAT = 64;
 
     @Override
     public boolean matches(String path) {

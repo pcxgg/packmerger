@@ -99,4 +99,56 @@ class PackFormatRegistryTest {
         assertEquals(PackFormatRegistry.Drift.MAJOR,
                 PackFormatRegistry.classify(20, new int[]{10, 30}, "1.21.4"));
     }
+
+    @Test
+    void lookup_comparesSegmentsNotPrefixes() {
+        // "26.10" starts with "26.1" and "1.21.12" starts with "1.21.1": neither is that version.
+        assertEquals(-1, PackFormatRegistry.forMinecraftVersion("26.10"));
+        assertEquals(PackFormatRegistry.Match.UNKNOWN, PackFormatRegistry.lookup("26.10").match());
+        PackFormatRegistry.Lookup beyond = PackFormatRegistry.lookup("1.21.12");
+        assertEquals(75, beyond.packFormat(), "the newest known patch of the line, not 1.21.1's 34");
+        assertEquals(PackFormatRegistry.Match.ASSUMED, beyond.match());
+        assertEquals("1.21.11", beyond.matchedVersion());
+    }
+
+    @Test
+    void lookup_patchReleasesWithoutAnEntry() {
+        assertEquals(9, PackFormatRegistry.forMinecraftVersion("1.19.2"));
+        assertEquals(PackFormatRegistry.Match.EXACT, PackFormatRegistry.lookup("1.19.2").match());
+        assertEquals(PackFormatRegistry.Match.EXACT, PackFormatRegistry.lookup("26.1.2").match(),
+                "hotfixes of a year-based drop keep its format");
+        assertEquals(97, PackFormatRegistry.forMinecraftVersion("26.3.1"));
+    }
+
+    @Test
+    void lookup_ignoresSuffixesAndRejectsGarbage() {
+        assertEquals(97, PackFormatRegistry.forMinecraftVersion("26.3-pre1"));
+        assertEquals(46, PackFormatRegistry.forMinecraftVersion("1.21.4 Release Candidate 1"));
+        assertEquals(-1, PackFormatRegistry.forMinecraftVersion("snapshot"));
+        assertEquals(-1, PackFormatRegistry.forMinecraftVersion(""));
+    }
+
+    @Test
+    void formatOrNewest_fallsBackToTheNearestEndOfTheTable() {
+        assertEquals(97, PackFormatRegistry.formatOrNewest("26.3"));
+        assertEquals(97, PackFormatRegistry.formatOrNewest("27.1"), "a newer server gets the newest known format");
+        assertEquals(9, PackFormatRegistry.formatOrNewest("1.18.2"), "an older server gets the oldest");
+        assertEquals(97, PackFormatRegistry.formatOrNewest(null));
+    }
+
+    @Test
+    void coverageNotice_onlyForVersionsTheTableDoesNotCover() {
+        assertNull(PackFormatRegistry.coverageNotice("26.3"));
+        assertNull(PackFormatRegistry.coverageNotice("26.1.2"));
+        String unknown = PackFormatRegistry.coverageNotice("27.1");
+        assertTrue(unknown.contains("27.1") && unknown.contains("NOT running"), unknown);
+        assertTrue(PackFormatRegistry.coverageNotice("1.21.12").contains("assuming pack format 75"));
+    }
+
+    @Test
+    void noticeOnce_reportsAVersionOnce() {
+        assertNotNull(PackFormatRegistry.noticeOnce("98.7"));
+        assertNull(PackFormatRegistry.noticeOnce("98.7"));
+        assertNull(PackFormatRegistry.noticeOnce("26.3"));
+    }
 }

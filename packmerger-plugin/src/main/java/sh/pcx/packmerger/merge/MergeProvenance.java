@@ -232,6 +232,19 @@ public final class MergeProvenance {
         }
 
         /**
+         * Record that {@code pack} replaced {@code path} with a file that no strategy
+         * touched (its JSON could not be parsed), discarding what lower-priority packs
+         * merged into it: the path is no longer reported as strategy-merged.
+         */
+        public void recordRawOverride(String path, String pack) {
+            MutableRecord rec = records.computeIfAbsent(path, p -> new MutableRecord());
+            rec.contributors.add(pack);
+            rec.winner = pack;
+            rec.strategyName = null;
+            rec.wasMerged = false;
+        }
+
+        /**
          * @return the pack that currently owns {@code path} (the last one recorded),
          *         or {@code null} if nothing has contributed it yet
          */

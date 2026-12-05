@@ -38,7 +38,7 @@ public class ConfigManager {
      * so {@link #load()} can surface a one-line notice on older configs (we never
      * rewrite the file, since it carries operator comments).
      */
-    private static final int CURRENT_CONFIG_VERSION = 6;
+    private static final int CURRENT_CONFIG_VERSION = 7;
 
     /** Default kick message for {@code distribution.enforce-required}. */
     static final String DEFAULT_KICK_MESSAGE =
@@ -154,6 +154,9 @@ public class ConfigManager {
 
     /** Folders the merged zip is copied into after each merge ({@code merge.output-copy-to}). */
     private List<String> outputCopyTo = List.of();
+
+    /** Size caps for the merge and for remote downloads ({@code merge.limits}). */
+    private volatile sh.pcx.packmerger.merge.MergeLimits mergeLimits = sh.pcx.packmerger.merge.MergeLimits.DEFAULT;
 
     // -------------------------------------------------------------------------
     // Upload settings
@@ -408,6 +411,11 @@ public class ConfigManager {
             String single = config.getString("merge.output-copy-to", "");
             outputCopyTo = single == null || single.isBlank() ? List.of() : List.of(single);
         }
+        mergeLimits = sh.pcx.packmerger.merge.MergeLimits.ofMegabytes(
+                config.getLong("merge.limits.max-entry-size-mb", 128),
+                config.getLong("merge.limits.max-total-size-mb", 1024),
+                config.getInt("merge.limits.max-entries", 200_000),
+                config.getLong("merge.limits.max-remote-download-mb", 512));
         String rawModelPolicy = config.getString("merge.model-policy", ModelPolicy.WHOLE_FILE.configValue());
         ModelPolicy parsedModelPolicy = ModelPolicy.parse(rawModelPolicy);
         if (parsedModelPolicy == null) {
@@ -735,6 +743,9 @@ public class ConfigManager {
 
     /** @return debounce delay in seconds before a hot-reload merge triggers */
     public int getHotReloadDebounceSeconds() { return hotReloadDebounceSeconds; }
+
+    /** @return the size caps for the merge and for remote downloads ({@code merge.limits}) */
+    public sh.pcx.packmerger.merge.MergeLimits getMergeLimits() { return mergeLimits; }
 
     /** @return folders (absolute, or relative to {@code plugins/}) the merged zip is copied into */
     public List<String> getOutputCopyTo() { return outputCopyTo; }
