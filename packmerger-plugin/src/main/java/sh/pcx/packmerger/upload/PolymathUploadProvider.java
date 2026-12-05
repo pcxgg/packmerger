@@ -4,14 +4,13 @@ import sh.pcx.packmerger.PackMergerBootstrap;
 import sh.pcx.packmerger.PluginLogger;
 import sh.pcx.packmerger.config.ConfigManager;
 
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 
 /**
@@ -93,9 +92,6 @@ public class PolymathUploadProvider implements UploadProvider {
             serverUrl = serverUrl.substring(0, serverUrl.length() - 1);
         }
 
-        byte[] fileBytes = Files.readAllBytes(file.toPath());
-        byte[] multipartBody = buildMultipartBody(secret, id, fileBytes);
-
         HttpClient client = HttpClient.newBuilder()
                 .connectTimeout(Duration.ofSeconds(30))
                 .build();
@@ -103,7 +99,7 @@ public class PolymathUploadProvider implements UploadProvider {
         HttpRequest request = HttpRequest.newBuilder()
                 .uri(URI.create(serverUrl + "/upload"))
                 .header("Content-Type", "multipart/form-data; boundary=" + BOUNDARY)
-                .POST(HttpRequest.BodyPublishers.ofByteArray(multipartBody))
+                .POST(multipartBody(secret == null ? "" : secret, id, file.toPath()))
                 .timeout(Duration.ofSeconds(60))
                 .build();
 
@@ -154,7 +150,7 @@ public class PolymathUploadProvider implements UploadProvider {
     private static final String BOUNDARY = "----PackMergerBoundary" + System.currentTimeMillis();
 
     /**
-     * Builds a multipart/form-data request body containing the secret, id, and pack file.
+     * Builds the multipart/form-data request body: the secret, id, and pack file.
      *
      * <p>The body follows the RFC 2046 multipart format:</p>
      * <pre>
@@ -171,49 +167,34 @@ public class PolymathUploadProvider implements UploadProvider {
      * --boundary--\r\n
      * </pre>
      *
-     * @param secret    the shared authentication secret
-     * @param id        the unique identifier for this server's pack
-     * @param fileBytes the raw bytes of the zip file to upload
-     * @return the complete multipart body as a byte array
-     * @throws Exception if an I/O error occurs while assembling the body
+     * <p>The pack is streamed from disk ({@link HttpRequest.BodyPublishers#ofFile}),
+     * so the zip is never held in memory (it used to be held twice: once as read,
+     * once copied into the body).</p>
+     *
+     * @throws java.io.FileNotFoundException if the pack file does not exist
      */
-    private byte[] buildMultipartBody(String secret, String id, byte[] fileBytes) throws Exception {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-
-        // Field: secret
-        writeTextField(baos, "secret", secret);
-
-        // Field: id
-        writeTextField(baos, "id", id);
-
-        // Field: pack (file upload)
-        baos.write(("--" + BOUNDARY + "\r\n").getBytes(StandardCharsets.UTF_8));
-        baos.write(("Content-Disposition: form-data; name=\"pack\"; filename=\"merged-pack.zip\"\r\n")
-                .getBytes(StandardCharsets.UTF_8));
-        baos.write("Content-Type: application/zip\r\n\r\n".getBytes(StandardCharsets.UTF_8));
-        baos.write(fileBytes);
-        baos.write("\r\n".getBytes(StandardCharsets.UTF_8));
-
-        // Closing boundary
-        baos.write(("--" + BOUNDARY + "--\r\n").getBytes(StandardCharsets.UTF_8));
-
-        return baos.toByteArray();
+    static HttpRequest.BodyPublisher multipartBody(String secret, String id, Path pack)
+            throws java.io.FileNotFoundException {
+        String head = textField("secret", secret) + textField("id", id)
+                + "--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=\"pack\"; filename=\"merged-pack.zip\"\r\n"
+                + "Content-Type: application/zip\r\n\r\n";
+        String tail = "\r\n--" + BOUNDARY + "--\r\n";
+        return HttpRequest.BodyPublishers.concat(
+                HttpRequest.BodyPublishers.ofByteArray(head.getBytes(StandardCharsets.UTF_8)),
+                HttpRequest.BodyPublishers.ofFile(pack),
+                HttpRequest.BodyPublishers.ofByteArray(tail.getBytes(StandardCharsets.UTF_8)));
     }
 
-    /**
-     * Writes a single text form field to the multipart output stream.
-     *
-     * @param baos  the output stream to write to
-     * @param name  the form field name
-     * @param value the form field value
-     * @throws Exception if an I/O error occurs
-     */
-    private void writeTextField(ByteArrayOutputStream baos, String name, String value) throws Exception {
-        baos.write(("--" + BOUNDARY + "\r\n").getBytes(StandardCharsets.UTF_8));
-        baos.write(("Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n")
-                .getBytes(StandardCharsets.UTF_8));
-        baos.write(value.getBytes(StandardCharsets.UTF_8));
-        baos.write("\r\n".getBytes(StandardCharsets.UTF_8));
+    private static String textField(String name, String value) {
+        return "--" + BOUNDARY + "\r\n"
+                + "Content-Disposition: form-data; name=\"" + name + "\"\r\n\r\n"
+                + value + "\r\n";
+    }
+
+    /** Visible for testing. */
+    static String boundary() {
+        return BOUNDARY;
     }
 
     /**
