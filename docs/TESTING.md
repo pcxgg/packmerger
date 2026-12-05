@@ -89,16 +89,22 @@ Repeat the Paper steps on a Spigot server (build it with BuildTools). Also check
 
 ### Bedrock / Geyser (when `bedrock.enabled: true`)
 
-The converter's deterministic parts are unit-tested (`BedrockConverterTest`), but the
-end-to-end result can only be confirmed against a live Geyser server — do this before
-relying on it:
+The converter's deterministic parts are unit-tested (`BedrockConverterTest`,
+`GeyserMappingsV2Test`, `GeometryConversionTest`), but the end-to-end result can only
+be confirmed against a live Geyser server (one with custom item API v2) — do this
+before relying on it:
 
-1. Install Geyser (+ Floodgate) and merge a pack containing CMD-based custom items.
+1. Install Geyser (with and without Floodgate) and merge a pack containing
+   CMD-based items, `select`/`condition` item definitions, an item model in its own
+   namespace (with its base item in `bedrock.item-model-base-items`), a legacy
+   `overrides` model and a single-texture 3D model.
 2. Confirm `output/bedrock/packmerger-<server>.mcpack` and `…geyser.json` are written,
    and (with auto-deploy) copied into Geyser's `packs/` and `custom_mappings/`.
+   Geyser's log must not report mapping errors.
 3. Reload/restart Geyser, join with a **Bedrock** client, and verify the custom item
-   icons render. Enable `bedrock.debug` to see which items/models were skipped
-   (e.g. 3D models, which the items-definition subset does not convert).
+   icons render, the 3D model renders in hand (placement follows Bedrock defaults),
+   and `/pm status` names the detection source. Enable `bedrock.debug` to see which
+   items/models were skipped and why.
 
 ### Velocity proxy (network-wide distribution)
 

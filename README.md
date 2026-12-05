@@ -33,7 +33,7 @@ A Paper plugin that merges multiple Minecraft resource packs into a single pack,
 - **Remote pack sources** — declare HTTPS URLs in config; PackMerger downloads and caches into `packs/.remote-cache/`, honors ETag / Last-Modified, supports bearer + basic auth with env-var substitution; optional refresh schedule (interval or cron, re-merges only when the bytes change) and SHA-256 pin per pack
 - **Discord webhook notifications** — rollbacks, upload failures, hosting problems and (optionally) publishes, templated and rate-limited
 - **Multiple upload providers** — self-hosted HTTP, Polymath, or any S3-compatible object store (AWS S3 / Cloudflare R2 / Backblaze B2) with content-addressed keys, retention, and optional presigned URLs
-- **Bedrock / Geyser conversion** (opt-in, experimental) — converts the merged pack's custom item icons into a Bedrock pack + Geyser custom-item mappings so Bedrock players see the same custom items, with optional auto-deploy into Geyser's folders
+- **Bedrock / Geyser conversion** (opt-in, experimental) — converts the merged pack's custom items (item definitions with their dispatch trees, item models, legacy overrides, and 3D models where faithful) into a Bedrock pack + Geyser v2 custom-item mappings so Bedrock players see the same custom items, with optional auto-deploy into Geyser's folders
 - **Network-wide distribution** (optional) — companion proxy plugins for Velocity (`packmerger-velocity`) and BungeeCord (`packmerger-bungee`) offer the merged pack from the proxy, one pack for the network or each backend's own; backends push updates over an HMAC-signed plugin channel, the proxy remembers the last pack across restarts and swaps it in place for online players
 - **Hot reload** — watches the packs folder, including files inside unzipped pack folders, and auto-merges with configurable debounce
 - **Reliable delivery** — the pack is sent on every join under one stable per-server pack UUID (it replaces only PackMerger's own pack, never a proxy's or another plugin's); players who join before the first merge get the pack as soon as it is published; failed downloads are re-sent automatically (bounded); the previous pack is served immediately on startup and through `/pm reload`; identical content always produces the same SHA-1; optional kick enforcement for required packs; Bedrock (Floodgate) players are skipped
@@ -598,8 +598,9 @@ classloader, so it coexists with other plugins that bundle OkHttp or Jackson.
 
 If you run [Geyser](https://geysermc.org/), set `bedrock.enabled: true` and
 PackMerger will convert the merged pack's custom items into a Bedrock resource
-pack plus a Geyser custom-item mappings file, so Bedrock (Floodgate) players see
-the same custom items as Java players. The `.mcpack` and `<name>.geyser.json` are
+pack plus a Geyser custom-item mappings file (format version 2, which needs a
+Geyser build with custom item API v2), so Bedrock players see the same custom
+items as Java players. The `.mcpack` and `<name>.geyser.json` are
 written to `output/bedrock/` and, with `auto-deploy-to-geyser: true`, copied into
 Geyser's `packs/` and `custom_mappings/` folders (restart/reload Geyser to apply).
 Geyser's folder is found automatically (the data folder of an installed `Geyser-*`
@@ -607,13 +608,32 @@ plugin, else `plugins/Geyser-Spigot` or `plugins/Geyser-Paper`); set
 `bedrock.geyser-folder` to override it. The `.mcpack` manifest version is derived
 from the converted content, so Bedrock clients download the pack again when the
 items change instead of keeping a cached copy. `/pm status` shows the last
-conversion, the Geyser folder and whether Floodgate is installed.
+conversion, the Geyser folder, whether Floodgate is installed and how Bedrock
+players are detected (Floodgate API, Geyser API, or both).
 
-**Scope:** this converts 2D custom item icons declared via the 1.21.4+
-item-definition format (`custom_model_data` → model → `layer0` texture). 3D
-block/geometry models are not yet converted and are reported as warnings (enable
-`bedrock.debug` to list them). It's off by default — turn it on only if you run
-Geyser, and verify the result with a real Bedrock client.
+**What is converted:**
+
+- 1.21.4+ item definitions (`assets/<ns>/items/<id>.json`): `range_dispatch`
+  (`custom_model_data`, `damage`, `count`), `select` (`custom_model_data`,
+  `charge_type`, `trim_material`, `context_dimension`) and `condition`
+  (`custom_model_data`, `broken`, `damaged`, `has_component`) become Geyser
+  predicates; `composite` uses its first part.
+- Item models outside the `minecraft` namespace (`assets/nexo/items/ruby.json`, set
+  on items with the `item_model` component) are mapped under the Java items in
+  `bedrock.item-model-base-items` (default `minecraft:paper`); list every material
+  your item plugins use, or set `bedrock.item-model-base-item-overrides` per model.
+- Legacy `custom_model_data` overrides in `models/item/<id>.json`, when the pack has
+  no item definition for that item.
+- Models are resolved through their parents; the icon is the `layer0` texture.
+- 3D models (`bedrock.convert-3d`, on by default) become Bedrock geometry and an
+  attachable, but only when that keeps their look: one texture, no face UV
+  rotation, element rotation about one axis without `rescale`, a static texture.
+  Java display transforms are not converted, so in-hand placement follows Bedrock
+  defaults; the inventory icon is the model's `particle` texture.
+
+Everything else (`special` models, other properties, multi-texture 3D models) is
+skipped and listed with `bedrock.debug`. It's off by default — turn it on only if
+you run Geyser, and verify the result with a real Bedrock client.
 
 ### Proxy (Velocity / BungeeCord)
 
@@ -780,7 +800,7 @@ When enabled, a background thread watches the `packs/` folder for file system ev
 - **Available from the first second.** On startup, and after `/pm reload`, the merged pack already in `output/` is published again right away, before the (delayed) merge. The self-host HTTP server keeps running through `/pm reload` when its port is unchanged, and it serves a snapshot (`output/.self-host/<sha1>.zip`), so a merge in progress never changes the bytes behind the advertised SHA-1.
 - **Self-heal.** If a client reports `FAILED_DOWNLOAD` or `DISCARDED` for PackMerger's pack, it is sent again after `retry.delay-ticks`, at most `retry.max-attempts` times per session. `INVALID_URL` and `FAILED_RELOAD` are not retried; the console explains what to check instead. Status reports for other plugins' packs are ignored.
 - **Required packs.** `required: true` sets the client flag. With `enforce-required.enabled: true`, PackMerger also kicks players who decline, or whose download still fails after the retries.
-- **Bedrock players.** With Floodgate installed, Bedrock players are not sent the Java pack (`skip-bedrock-players`).
+- **Bedrock players.** With Floodgate or Geyser installed, Bedrock players are not sent the Java pack (`skip-bedrock-players`).
 - **Configuration-phase delivery** (`configuration-phase.enabled`, off by default). On Paper and Folia 1.21.7 and newer the pack is offered while the client is still connecting, the way vanilla sends `server.properties`' pack, so players enter the world with it applied. The connection waits for the client's answer (up to `timeout-seconds`). A player who loaded it is not sent it again at join; one who declined a required pack is disconnected before joining when `enforce-required` is on. A failed or timed-out download, a pack published while the player was connecting, and every later send (new packs, `/pm apply`, retries) use the join-time path as before. On Spigot and older Paper the option logs a notice and the pack is sent at join; `/pm status` shows which path is in use (`Delivery: ...`).
 - **Per-client-version variants** (`variants`, off by default). For servers that let older or newer clients in through ViaVersion/ViaBackwards: each entry names a band of client protocol numbers and their pack format (`legacy: {protocols: "763", pack-format: 15}`; a range `"a-b"` when the protocols share a format). After every publish PackMerger decides per band: if the clients read overlays (format 18 / 1.20.2 and newer) and the merged pack declares their format, they get the merged pack and its overlays do the work; otherwise a zip of its own is built (the overlays meant for that format applied, `pack.mcmeta` declaring exactly it), stored in `output/.variants/` and uploaded next to the pack with its own SHA-1 and URL: self-host serves it at `<pack URL>?variant=<sha1>`, S3 under its content address (stable strategy: `<server>-merged-pack-<name>.zip`), Polymath under the id `<id>-<name>`. Players are sent the variant for their client's protocol, which this server reads from ViaVersion (without ViaVersion everyone gets the merged pack; `/pm status` says so). With `proxy-notify` the variants are relayed too, and the PackMerger proxy plugin picks one by the connection's protocol. S3 retention and the self-host snapshot pruning keep every published variant, presigned S3 URLs of variants are re-signed like the pack's, and a rollback keeps the previous pack together with its variants (the variants are rebuilt from the pack that is actually published). A variant that fails to build or upload is left out and its clients get the merged pack.
 
