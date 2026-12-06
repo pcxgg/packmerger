@@ -27,7 +27,7 @@ class CommandTreeTest {
     @Test
     void everySubcommandParses() {
         for (String line : List.of("reload", "merge", "validate", "status", "verbose", "verbose on", "verbose off",
-                "fixup", "fixup dismiss", "fixup itemsadder", "fixup oraxen", "fixup nexo", "apply", "apply Steve",
+                "fixup", "fixup dismiss", "fixup itemsadder", "fixup oraxen", "fixup nexo", "fixup craftengine", "apply", "apply Steve",
                 "apply @a", "inspect", "inspect collisions", "inspect export", "inspect base-pack", "fetch",
                 "fetch remote1", "profile", "profile list", "profile switch survival", "priority list",
                 "priority up base", "priority down base", "priority top base", "priority bottom base",

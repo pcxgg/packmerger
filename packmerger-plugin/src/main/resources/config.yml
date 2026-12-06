@@ -178,13 +178,13 @@ remote-packs:
 # After that, the watcher below picks up rebuilt packs (e.g. /oraxen reload) on its
 # own; /pm merge forces a merge.
 #
-# ItemsAdder, Oraxen and Nexo can also host and send their own pack, so players
+# ItemsAdder, Oraxen, Nexo and CraftEngine can also host and send their own pack, so players
 # get two packs (and theirs may replace the merged one). PackMerger reads their
-# config (ItemsAdder config.yml, Oraxen/Nexo settings.yml) on startup, on
+# config (ItemsAdder/CraftEngine config.yml, Oraxen/Nexo settings.yml) on startup, on
 # /pm reload and before every merge, and warns on the console, in /pm status and
 # to admins on join with the exact setting to change. It also flags ItemsAdder's
 # unzip protection and compress-json-files, which make its pack unreadable here.
-# /pm fixup <itemsadder|oraxen|nexo> backs up that plugin's config and writes the
+# /pm fixup <itemsadder|oraxen|nexo|craftengine> backs up that plugin's config and writes the
 # change; /pm fixup dismiss hides the current warnings (stored in
 # dismissed-warnings.yml). Nothing is changed without that command.
 #

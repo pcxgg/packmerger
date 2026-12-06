@@ -359,8 +359,8 @@ All commands require `packmerger.admin` permission (default: op).
 | `/pm lint [page]` | Lint the merged pack: font codepoint collisions, invalid file names, missing models/textures, textures outside the block/item atlas, oversized textures. Chat shows 10 findings per page (`/pm lint 2` pages through the last run); the full report is `output/lint-report.txt` |
 | `/pm status` | Server name, provider, last merge, pack URL, hosting route and verification, last upload result, SHA-1, size, packs, each detected plugin integration and its state, API-registered packs, other plugins hosting their own pack, Bedrock/Floodgate state, log level |
 | `/pm verbose [on\|off]` | Show, or switch, debug logging at runtime (saved as `log-level`) |
-| `/pm fixup` | List settings of ItemsAdder/Oraxen/Nexo that conflict with PackMerger |
-| `/pm fixup itemsadder\|oraxen\|nexo` | Back up that plugin's config, write the fix, and tell you which reload command to run |
+| `/pm fixup` | List settings of ItemsAdder/Oraxen/Nexo/CraftEngine that conflict with PackMerger |
+| `/pm fixup itemsadder\|oraxen\|nexo\|craftengine` | Back up that plugin's config, write the fix, and tell you which reload command to run |
 | `/pm fixup dismiss` | Stop warning about the current findings (saved in `dismissed-warnings.yml`) |
 | `/pm apply [player]` | Force-send the current pack to all online players, or just one (supports `@a` selectors) |
 | `/pm inspect` | Summary of the last merge: pack order, per-pack file counts, collision count |
@@ -523,13 +523,14 @@ seconds after they join:
 | ItemsAdder | `config.yml` | `resource-pack.zip.compress-json-files: true` — the JSON can't be merged reliably | `false` |
 | Oraxen | `settings.yml` | `Pack.upload.enabled: true`, `Pack.dispatch.send: true` (older versions: `Pack.dispatch.send_pack`, `Pack.generation.protection`) | `false` |
 | Nexo | `settings.yml` | `Pack.server.type` is set and not `NONE` | `NONE` |
+| CraftEngine | `config.yml` | `resource-pack.delivery.send-on-join: true` (up to 26.5 also `auto-upload`, `resend-on-upload`); the `upload`/`send_pack` workflow steps of 26.9+ are not checked | `false` |
 
 Only keys that are present are checked; a missing key never produces a warning.
-`/pm fixup <itemsadder|oraxen|nexo>` copies the file to
+`/pm fixup <itemsadder|oraxen|nexo|craftengine>` copies the file to
 `<file>.packmerger-backup-<date>` first, keeps its comments, writes through a temp
 file and refuses if the file changed meanwhile. It then tells you what to run so
 the plugin picks it up (`/iareload` then `/iazip`; `/oraxen reload all`;
-`/nexo reload all`, or a restart); PackMerger's watcher re-merges the regenerated
+`/nexo reload all`; `/ce reload`, or a restart); PackMerger's watcher re-merges the regenerated
 pack. `/pm fixup dismiss` hides the current warnings (stored in
 `plugins/PackMerger/dismissed-warnings.yml`); a different setting shows up again.
 

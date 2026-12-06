@@ -119,4 +119,25 @@ class CompetingHostsTest {
         assertTrue(detect("nexo", Map.of("Pack.server.type", "LOBFILE")).get(0).describe()
                 .contains("set it to NONE"));
     }
+
+    @Test
+    void craftEngineSendingItsOwnPackIsReported() {
+        Map<String, Object> cfg = new HashMap<>();
+        cfg.put("resource-pack.delivery.send-on-join", true);
+        cfg.put("resource-pack.delivery.kick-if-declined", true); // not a hosting setting
+        cfg.put("resource-pack.delivery.auto-upload", true);
+        cfg.put("resource-pack.delivery.resend-on-upload", false);
+        List<CompetingHosts.Finding> f = detect("craftengine", cfg);
+        assertEquals(List.of("resource-pack.delivery.send-on-join", "resource-pack.delivery.auto-upload"), keys(f));
+        assertEquals(CompetingHosts.Kind.HOSTING, f.get(0).kind());
+        assertEquals(false, CompetingHosts.fixes(f).get("resource-pack.delivery.send-on-join"));
+        assertTrue(f.get(0).describe().startsWith("CraftEngine resource-pack.delivery.send-on-join"), f.get(0).describe());
+        assertEquals("craftengine", CompetingHosts.target("CraftEngine").id());
+    }
+
+    @Test
+    void craftEngineWithDeliveryOffIsNotReported() {
+        assertEquals(List.of(), detect("craftengine", Map.of("resource-pack.delivery.send-on-join", false)));
+        assertEquals(List.of(), detect("craftengine", Map.of()));
+    }
 }

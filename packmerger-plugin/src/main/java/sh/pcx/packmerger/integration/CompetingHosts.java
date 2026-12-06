@@ -7,7 +7,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * Detects item plugins (ItemsAdder, Oraxen, Nexo) that host and send their own resource
+ * Detects item plugins (ItemsAdder, Oraxen, Nexo, CraftEngine) that host and send their own resource
  * pack, or write it in a form PackMerger cannot read, and computes the config changes
  * that hand pack delivery to PackMerger. Pure: reads a {@link ConfigView} of the
  * plugin's config file, so it is unit tested without a server.
@@ -26,6 +26,12 @@ import java.util.Map;
  *   <li><b>Nexo</b> {@code settings.yml}: {@code Pack.server.type} ({@code NONE} = "does not
  *       send any ResourcePack to players", Nexo docs, ResourcePack page). Nexo's own
  *       default is not documented, so a missing key is not reported.</li>
+ *   <li><b>CraftEngine</b> {@code config.yml}: {@code resource-pack.delivery.send-on-join}
+ *       (all releases from 0.0.67 to 26.11 and master of 2026-11-27),
+ *       {@code resource-pack.delivery.auto-upload} and {@code resend-on-upload} (up to 26.5;
+ *       CraftEngine's bundled config.yml at each tag). From 26.9 uploading and re-sending
+ *       after a reload are {@code upload} and {@code send_pack} steps of a
+ *       {@code resource-pack.workflows} list; those are not detected or changed.</li>
  * </ul>
  * <p>Only keys that are present and explicitly enabled are reported: a missing key never
  * produces a warning.</p>
@@ -73,7 +79,8 @@ public final class CompetingHosts {
     public static final List<Target> TARGETS = List.of(
             new Target("itemsadder", "ItemsAdder", "config.yml", "/iareload, then /iazip"),
             new Target("oraxen", "Oraxen", "settings.yml", "/oraxen reload all (or restart the server)"),
-            new Target("nexo", "Nexo", "settings.yml", "/nexo reload all (or restart the server)"));
+            new Target("nexo", "Nexo", "settings.yml", "/nexo reload all (or restart the server)"),
+            new Target("craftengine", "CraftEngine", "config.yml", "/ce reload (or restart the server)"));
 
     /**
      * One problematic setting.
@@ -144,6 +151,12 @@ public final class CompetingHosts {
                 if (type != null && !String.valueOf(type).isBlank()
                         && !String.valueOf(type).trim().equalsIgnoreCase("NONE")) {
                     out.add(new Finding(target, Kind.HOSTING, "Pack.server.type", type, "NONE"));
+                }
+            }
+            case "craftengine" -> {
+                for (String key : List.of("resource-pack.delivery.send-on-join",
+                        "resource-pack.delivery.auto-upload", "resource-pack.delivery.resend-on-upload")) {
+                    if (isTrue(cfg.get(key))) out.add(new Finding(target, Kind.HOSTING, key, true, false));
                 }
             }
             default -> throw new IllegalArgumentException("unknown target " + target.id());

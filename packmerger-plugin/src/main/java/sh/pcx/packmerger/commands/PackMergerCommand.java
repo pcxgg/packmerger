@@ -70,7 +70,7 @@ public class PackMergerCommand {
  *   ├── preview [&lt;player&gt;|confirm|cancel] — a candidate pack for one player, then publish or drop it
      *   ├── status    — show plugin status
      *   ├── verbose [on|off] — show or toggle debug logging (persisted as log-level)
-     *   ├── fixup [itemsadder|oraxen|nexo|dismiss] — hand pack hosting to PackMerger
+     *   ├── fixup [itemsadder|oraxen|nexo|craftengine|dismiss] — hand pack hosting to PackMerger
      *   ├── apply [player] — force-send pack
      *   ├── inspect [collisions|export|&lt;pack&gt;]
      *   ├── fetch [alias]
@@ -122,7 +122,8 @@ public class PackMergerCommand {
                         .then(CommandNode.literal("dismiss").executes(this::handleFixupDismiss))
                         .then(CommandNode.literal("itemsadder").executes(ctx -> handleFixup(ctx, "itemsadder")))
                         .then(CommandNode.literal("oraxen").executes(ctx -> handleFixup(ctx, "oraxen")))
-                        .then(CommandNode.literal("nexo").executes(ctx -> handleFixup(ctx, "nexo"))))
+                        .then(CommandNode.literal("nexo").executes(ctx -> handleFixup(ctx, "nexo")))
+                        .then(CommandNode.literal("craftengine").executes(ctx -> handleFixup(ctx, "craftengine"))))
                 .then(CommandNode.literal("apply")
                         .executes(this::handleApplyAll)
                         .then(CommandNode.argument("player", CommandNode.ArgType.PLAYER)
