@@ -338,4 +338,58 @@ class S3UploadProviderTest {
         assertFalse(S3UploadProvider.urlPointsAt("https://s3.example/b/xabc.zip", "abc.zip"));
         assertFalse(S3UploadProvider.urlPointsAt("https://s3.example/b/abc.zip.bak", "abc.zip"));
     }
+
+    /**
+     * Runs publishes the way the bootstrap does: the pack is uploaded first, then each variant
+     * (every upload runs retention), and only then does the record go live. Each publish's
+     * pack and variants must still exist when it is published.
+     */
+    private void publishesKeepEveryObjectOfThePublishInProgress(int keep, int variants) throws Exception {
+        FakeBackend bucket = new FakeBackend();
+        InFlightUploads inFlight = new InFlightUploads();
+        AtomicReference<List<String>> live = new AtomicReference<>(List.of());
+        S3UploadProvider p = new S3UploadProvider(cfg("public-read", "content-addressed", 24, keep), "lobby",
+                () -> bucket, S3Ledger.load(dir.resolve("l.json")), () -> inFlight.protectedUrls(live.get()),
+                m -> {}, warnings::add, m -> {});
+        int content = 0;
+        for (int publish = 0; publish < 4; publish++) {
+            List<String> record = new ArrayList<>();
+            record.add(inFlight.track(p.upload(pack(), sha(++content))));
+            for (int v = 0; v < variants; v++) {
+                Thread.sleep(2);
+                record.add(inFlight.track(p.uploadVariant(pack(), sha(++content), "v" + v)));
+            }
+            for (String url : record) {
+                String key = url.substring("https://s3.example/bucket/".length());
+                assertTrue(bucket.objects.containsKey(key), "publish " + publish + " (keep-latest " + keep + ", "
+                        + variants + " variants): " + key + " was deleted before it went live");
+            }
+            live.set(record);
+            inFlight.clear();
+            Thread.sleep(2);
+        }
+        assertFalse(bucket.removed.isEmpty(), "older publishes are still trimmed");
+    }
+
+    @Test
+    void retentionKeepsTheNewPackWhileItsVariantUploadKeepLatestOne() throws Exception {
+        publishesKeepEveryObjectOfThePublishInProgress(1, 1);
+    }
+
+    @Test
+    void retentionKeepsTheNewPackWhileItsVariantsUploadKeepLatestFive() throws Exception {
+        publishesKeepEveryObjectOfThePublishInProgress(5, 5);
+    }
+
+    @Test
+    void withoutTrackingThePackTheVariantUploadsWouldDeleteIt() throws Exception {
+        // The defect this guards against: only variant URLs were protected during a publish.
+        FakeBackend bucket = new FakeBackend();
+        S3UploadProvider p = new S3UploadProvider(cfg("public-read", "content-addressed", 24, 1), "lobby",
+                () -> bucket, S3Ledger.load(dir.resolve("l.json")), List::of, m -> {}, warnings::add, m -> {});
+        p.upload(pack(), sha(1));
+        Thread.sleep(2);
+        p.uploadVariant(pack(), sha(2), "v0");
+        assertFalse(bucket.objects.containsKey(sha(1) + ".zip"));
+    }
 }

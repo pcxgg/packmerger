@@ -497,14 +497,12 @@ public class PackMergerBootstrap implements PackMergerApi {
     }
 
     /**
-     * The URLs players are offered now (the pack and its variants) and the variant URLs of a
-     * publish in progress: never deleted by S3 retention.
+     * The URLs players are offered now (the pack and its variants) and every URL of a
+     * publish in progress (its pack and its variants): never deleted by S3 retention.
      */
     private List<String> liveUrls() {
-        List<String> urls = new ArrayList<>(inFlightUrls);
         PublishedPack live = publishedPack.get();
-        if (live != null) urls.addAll(live.allUrls());
-        return urls;
+        return inFlightUploads.protectedUrls(live == null ? List.of() : live.allUrls());
     }
 
     /** The record of this instance's S3 uploads ({@code cache/s3-uploads.json}), loaded once. */
@@ -1050,7 +1048,8 @@ public class PackMergerBootstrap implements PackMergerApi {
             UploadChain.Outcome outcome = UploadChain.run(chain, name -> stepFor(providerFor(name)), file, hashHex,
                     UploadChain.Retry.standard(msg -> logger.warning(msg)));
             lastUploadOutcome = outcome;
-            String url = outcome.url();
+            // Protected from S3 retention while the variants upload; live only once published.
+            String url = inFlightUploads.track(outcome.url());
             SelfHostProvider selfHost = getSelfHostProvider();
             boolean verificationFailed = selfHost != null
                     && selfHost.getVerification().state() == SelfHostProvider.VerificationState.FAILED;
@@ -1066,7 +1065,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                     PackIdentity.of(configManager.getServerName(), configManager.isProxyNotify()),
                     Instant.now(), generation, variants);
             publishedPack.set(record);
-            inFlightUrls.clear();
+            inFlightUploads.clear();
             recordPublishedManifest(file, hashHex, record.publishedAt());
 
             boolean isNewPack = !record.sameContentAs(previous);
@@ -1084,7 +1083,7 @@ public class PackMergerBootstrap implements PackMergerApi {
             distributor.onPublished(isNewPack);
             return record;
         } finally {
-            inFlightUrls.clear();
+            inFlightUploads.clear();
             publishLock.unlock();
         }
     }
@@ -1123,8 +1122,8 @@ public class PackMergerBootstrap implements PackMergerApi {
     /** @return the manifests of recently published packs ({@code /pm diff}) */
     public sh.pcx.packmerger.merge.PublishedManifests getPublishedManifests() { return publishedManifests; }
 
-    /** Variant URLs uploaded by a publish in progress (protected from S3 retention until it ends). */
-    private final java.util.Set<String> inFlightUrls = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    /** The pack and variant URLs uploaded by a publish in progress (protected from S3 retention until it ends). */
+    private final sh.pcx.packmerger.upload.InFlightUploads inFlightUploads = new sh.pcx.packmerger.upload.InFlightUploads();
 
     /**
      * Builds and uploads the per-client-version variants ({@code distribution.variants}) of
@@ -1166,7 +1165,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                 String sha = bytesToHex(computeSha1(out));
                 String variantUrl = sha.equals(mainSha1) ? null : provider.uploadVariant(out, sha, band.name());
                 if (variantUrl == null) continue; // identical to the main pack
-                inFlightUrls.add(variantUrl);
+                inFlightUploads.track(variantUrl);
                 published.add(new PackVariant(band.name(), band.minProtocol(), band.maxProtocol(),
                         new sh.pcx.packmerger.common.PackInfo(variantUrl, sha)));
                 logger.upload("Variant " + band.name() + " (protocols " + band.minProtocol() + "-" + band.maxProtocol()
