@@ -76,6 +76,41 @@ public final class UploadChain {
         public static Retry standard(Consumer<String> log) {
             return new Retry(3, Duration.ofSeconds(2), d -> Thread.sleep(d.toMillis()), log);
         }
+
+        /** One upload attempt. */
+        public interface Attempt {
+            String upload() throws Exception;
+        }
+
+        /**
+         * Runs one upload outside the chain (a per-client-version variant, a preview) with
+         * the same retry as the chain gives the pack: up to {@link #attempts()} tries with
+         * doubling pauses when {@code retryable}, else one.
+         *
+         * @param what names the upload in the retry log line
+         * @return the URL of the first attempt that succeeded
+         * @throws Exception the last attempt's failure
+         */
+        public String call(String what, boolean retryable, Attempt attempt) throws Exception {
+            int max = retryable ? attempts : 1;
+            Duration delay = initialDelay;
+            for (int tried = 1; ; tried++) {
+                try {
+                    return attempt.upload();
+                } catch (Exception e) {
+                    if (tried >= max) throw e;
+                    log.accept(what + " upload failed (attempt " + tried + " of " + max + "): "
+                            + e.getMessage() + "; retrying in " + delay.toSeconds() + " s");
+                    try {
+                        sleeper.sleep(delay);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        throw e;
+                    }
+                    delay = delay.multipliedBy(2);
+                }
+            }
+        }
     }
 
     /**

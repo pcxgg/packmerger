@@ -195,4 +195,42 @@ class UploadChainTest {
         assertEquals(1, calls[0]);
         assertTrue(sleeps.isEmpty());
     }
+
+    @Test
+    void aSingleUploadOutsideTheChainGetsTheSameBoundedRetry() throws Exception {
+        List<java.time.Duration> sleeps = new ArrayList<>();
+        List<String> log = new ArrayList<>();
+        int[] calls = {0};
+        String url = recordingRetry(3, sleeps, log).call("s3 variant legacy", true, () -> {
+            if (++calls[0] < 3) throw new java.io.IOException("503 Slow Down");
+            return "https://cdn/v.zip";
+        });
+        assertEquals("https://cdn/v.zip", url);
+        assertEquals(3, calls[0]);
+        assertEquals(List.of(java.time.Duration.ofSeconds(2), java.time.Duration.ofSeconds(4)), sleeps);
+        assertTrue(log.get(0).startsWith("s3 variant legacy upload failed (attempt 1 of 3)"), log.get(0));
+    }
+
+    @Test
+    void aSingleUploadGivesUpAfterTheLastAttemptWithItsError() {
+        int[] calls = {0};
+        Exception e = assertThrows(java.io.IOException.class, () -> recordingRetry(3, new ArrayList<>(),
+                new ArrayList<>()).call("s3 preview", true, () -> {
+                    calls[0]++;
+                    throw new java.io.IOException("down " + calls[0]);
+                }));
+        assertEquals("down 3", e.getMessage());
+        assertEquals(3, calls[0]);
+    }
+
+    @Test
+    void aLocalUploadIsNotRetried() {
+        int[] calls = {0};
+        assertThrows(java.io.IOException.class, () -> recordingRetry(3, new ArrayList<>(), new ArrayList<>())
+                .call("self-host variant", false, () -> {
+                    calls[0]++;
+                    throw new java.io.IOException("disk full");
+                }));
+        assertEquals(1, calls[0]);
+    }
 }

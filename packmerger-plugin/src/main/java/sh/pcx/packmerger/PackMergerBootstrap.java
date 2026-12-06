@@ -895,7 +895,8 @@ public class PackMergerBootstrap implements PackMergerApi {
             UploadProvider provider = uploadProvider;
             if (provider == null) throw new IllegalStateException("no upload provider is configured");
             // A variant upload never replaces the published pack (UploadProvider#uploadVariant).
-            url = provider.uploadVariant(candidate.file(), sha1, "preview");
+            url = UploadChain.Retry.standard(logger::warning).call(nameOf(provider) + " preview",
+                    stepFor(provider).retryable(), () -> provider.uploadVariant(candidate.file(), sha1, "preview"));
         } finally {
             publishLock.unlock();
         }
@@ -1163,7 +1164,9 @@ public class PackMergerBootstrap implements PackMergerApi {
                 VariantBuilder.build(mainFile, band.packFormat(), temp, configManager.getCompressionLevel());
                 java.nio.file.Files.move(temp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 String sha = bytesToHex(computeSha1(out));
-                String variantUrl = sha.equals(mainSha1) ? null : provider.uploadVariant(out, sha, band.name());
+                String variantUrl = sha.equals(mainSha1) ? null : UploadChain.Retry.standard(logger::warning)
+                        .call(providerName + " variant " + band.name(), stepFor(provider).retryable(),
+                                () -> provider.uploadVariant(out, sha, band.name()));
                 if (variantUrl == null) continue; // identical to the main pack
                 inFlightUploads.track(variantUrl);
                 published.add(new PackVariant(band.name(), band.minProtocol(), band.maxProtocol(),
