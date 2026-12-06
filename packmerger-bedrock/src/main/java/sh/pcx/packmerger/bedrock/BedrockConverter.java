@@ -7,7 +7,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -22,7 +21,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
 import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
 import java.util.zip.ZipOutputStream;
 
 /**
@@ -75,20 +73,28 @@ public final class BedrockConverter {
      * @throws IOException on read/write failure
      */
     public BedrockConversionResult convert(Path mergedPackZip, Path outputDir) throws IOException {
-        Map<String, byte[]> entries = readZip(mergedPackZip);
+        // Entries are read from the zip as the conversion asks for them, not all up front.
+        try (ZipEntryMap entries = new ZipEntryMap(mergedPackZip)) {
+            return convert(entries, outputDir);
+        } catch (java.io.UncheckedIOException e) {
+            throw e.getCause();
+        }
+    }
+
+    private BedrockConversionResult convert(Map<String, byte[]> entries, Path outputDir) throws IOException {
         Run run = new Run(entries);
 
         Set<String> itemDefinitions = new HashSet<>();
-        for (Map.Entry<String, byte[]> e : entries.entrySet()) {
-            String[] nsId = parseItemDefPath(e.getKey());
+        for (String path : entries.keySet()) {
+            String[] nsId = parseItemDefPath(path);
             if (nsId == null) continue;
             itemDefinitions.add(nsId[0] + ":" + nsId[1]);
-            run.itemDefinition(nsId[0], nsId[1], e.getKey(), e.getValue());
+            run.itemDefinition(nsId[0], nsId[1], path, entries.get(path));
         }
-        for (Map.Entry<String, byte[]> e : entries.entrySet()) {
-            String id = parseLegacyItemModelPath(e.getKey());
+        for (String path : entries.keySet()) {
+            String id = parseLegacyItemModelPath(path);
             if (id == null || itemDefinitions.contains("minecraft:" + id)) continue;
-            run.legacyOverrides(id, e.getKey(), e.getValue());
+            run.legacyOverrides(id, path, entries.get(path));
         }
 
         if (run.items == 0) {
@@ -100,8 +106,9 @@ public final class BedrockConverter {
         Path mcpack = outputDir.resolve(base + ".mcpack");
         byte[] itemTextureJson = itemTextureJson(run.textureData);
         byte[] mappingsJson = mappingsJson(run.mappingsByItem);
-        int[] version = contentVersion(itemTextureJson, run.packFiles, entries.get("pack.png"), mappingsJson);
-        writeMcpack(mcpack, itemTextureJson, run.packFiles, entries.get("pack.png"), version);
+        byte[] packIcon = entries.get("pack.png");
+        int[] version = contentVersion(itemTextureJson, run.packFiles, packIcon, mappingsJson);
+        writeMcpack(mcpack, itemTextureJson, run.packFiles, packIcon, version);
         Path mappings = outputDir.resolve(base + ".geyser.json");
         Files.write(mappings, mappingsJson);
 
@@ -492,22 +499,6 @@ public final class BedrockConverter {
         zos.putNextEntry(new ZipEntry(name));
         zos.write(bytes);
         zos.closeEntry();
-    }
-
-    private static Map<String, byte[]> readZip(Path zip) throws IOException {
-        Map<String, byte[]> out = new LinkedHashMap<>();
-        try (ZipInputStream zis = new ZipInputStream(Files.newInputStream(zip))) {
-            ZipEntry entry;
-            byte[] buf = new byte[8192];
-            while ((entry = zis.getNextEntry()) != null) {
-                if (entry.isDirectory()) continue;
-                ByteArrayOutputStream bos = new ByteArrayOutputStream();
-                int read;
-                while ((read = zis.read(buf)) != -1) bos.write(buf, 0, read);
-                out.put(entry.getName(), bos.toByteArray());
-            }
-        }
-        return out;
     }
 
     private static String number(JsonElement n) {

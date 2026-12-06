@@ -30,6 +30,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Geyser mappings format 2.** The Bedrock converter writes Geyser's custom-item mappings format version 2 (item-model definitions with predicates, identifiers `packmerger:<name>`), which needs a Geyser build with custom item API v2. Two fixes come with it: definitions outside the `minecraft` namespace (for example `assets/nexo/items/ruby.json`) were written under `nexo:ruby`, which is not a Java item, so Geyser could not map them; and two textures whose names sanitised to the same key (`a:b_c`, `a_b:c`) shared one, so the second texture was dropped.
 - **Proxy message protocol 3.** Backends and proxy plugins of 1.4 speak protocol 3 (1.3 spoke 2) and reject messages of another version with a log line that names the side to update; update the proxy plugin and the backends together.
 - Folia: the `notify` on-new-pack broadcast and the admin hosting alert check permissions and send messages on each player's own region instead of an upload thread.
+- Bedrock conversion reads the merged pack's entries from the zip as it needs them (item definitions, their models and textures) instead of loading the whole pack into memory first.
 - Hot reload: running out of OS file-watch handles (Linux inotify limits) is logged as a warning that names the sysctl settings, not as an error with a stack trace.
 
 ### Fixed
