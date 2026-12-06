@@ -496,13 +496,8 @@ public class ConfigManager {
 
         // Polymath settings
         polymathServer = config.getString("upload.polymath.server", "");
-        String rawPolymathSecret = config.getString("upload.polymath.secret", "");
-        for (String var : sh.pcx.packmerger.common.Secrets.missingVariables(rawPolymathSecret, System::getenv)) {
-            plugin.getLogger().log(Level.WARNING, "upload.polymath.secret refers to environment variable "
-                    + var + ", which is not set");
-        }
-        String resolvedPolymathSecret = sh.pcx.packmerger.common.Secrets.resolve(rawPolymathSecret);
-        polymathSecret = resolvedPolymathSecret == null ? "" : resolvedPolymathSecret;
+        polymathSecret = resolvePolymathSecret(config.getString("upload.polymath.secret", ""), System::getenv,
+                warning -> plugin.getLogger().log(Level.WARNING, warning));
         polymathId = config.getString("upload.polymath.id", "");
 
         // S3-compatible upload settings
@@ -859,6 +854,21 @@ public class ConfigManager {
 
     /** @return {@code true} if the pack should be uploaded automatically after merge */
     public boolean isAutoUpload() { return autoUpload; }
+
+    /**
+     * {@code upload.polymath.secret} with {@code ${NAME}} environment variables resolved
+     * (like {@code distribution.proxy-secret}); each unset variable is reported.
+     *
+     * @return the secret, or {@code ""} if it is blank
+     */
+    static String resolvePolymathSecret(String raw, java.util.function.Function<String, String> env,
+                                        java.util.function.Consumer<String> warning) {
+        for (String var : sh.pcx.packmerger.common.Secrets.missingVariables(raw, env)) {
+            warning.accept("upload.polymath.secret refers to environment variable " + var + ", which is not set");
+        }
+        String resolved = sh.pcx.packmerger.common.Secrets.resolve(raw, env);
+        return resolved == null ? "" : resolved;
+    }
 
     /** @return the configured upload provider name: "polymath" or "self-host" */
     public String getUploadProvider() { return uploadProvider; }
