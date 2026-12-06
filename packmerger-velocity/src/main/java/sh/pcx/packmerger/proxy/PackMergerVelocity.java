@@ -47,6 +47,7 @@ import java.util.List;
         name = "PackMerger",
         version = BuildConstants.VERSION,
         description = "Network-wide resource pack distribution for PackMerger",
+        url = "https://github.com/pcxgg/packmerger",
         authors = {"PCX Network"}
 )
 public final class PackMergerVelocity {

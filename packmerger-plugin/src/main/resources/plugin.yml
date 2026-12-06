@@ -4,6 +4,7 @@ main: sh.pcx.packmerger.loader.PackMergerLoader
 api-version: '1.21.4'
 folia-supported: true
 author: PCX Network
+website: https://github.com/pcxgg/packmerger
 description: Merges multiple resource packs and hosts them externally
 
 permissions:
