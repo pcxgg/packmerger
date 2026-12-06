@@ -144,4 +144,40 @@ class VariantBuilderTest {
         File broken = zip(Map.of("pack.mcmeta", "{not json"));
         assertNull(VariantBuilder.readMcmeta(broken));
     }
+
+    @Test
+    void formatBelow65DeclaresOnlyPackFormat() {
+        JsonObject pack = VariantBuilder.flattenedMcmeta(json(MCMETA), 64).getAsJsonObject("pack");
+        assertEquals(64, pack.get("pack_format").getAsInt());
+        assertFalse(pack.has("min_format"));
+        assertFalse(pack.has("max_format"));
+        assertFalse(pack.has("supported_formats"));
+        assertEquals("Merged", pack.get("description").getAsString());
+    }
+
+    @Test
+    void format65AndNewerDeclaresMinAndMaxFormatWithoutTheOldFields() {
+        for (int format : new int[] {65, 69, 84}) {
+            JsonObject meta = VariantBuilder.flattenedMcmeta(json(MCMETA), format);
+            JsonObject pack = meta.getAsJsonObject("pack");
+            assertEquals(format, pack.get("min_format").getAsInt());
+            assertEquals(format, pack.get("max_format").getAsInt());
+            assertFalse(pack.has("pack_format"), "supports no format below 65: pack_format is not needed");
+            assertFalse(pack.has("supported_formats"), "must be absent when no format below 65 is supported");
+            assertFalse(meta.has("overlays"));
+            assertEquals("Merged", pack.get("description").getAsString());
+        }
+    }
+
+    @Test
+    void separateVariantForANewClientCarriesMinAndMaxFormat() throws IOException {
+        File merged = zip(Map.of("pack.mcmeta", "{\"pack\":{\"pack_format\":46,\"description\":\"x\"}}",
+                "assets/a/x.txt", "x"));
+        File out = dir.resolve("v.zip").toFile();
+        VariantBuilder.build(merged, 69, out, 6);
+        JsonObject pack = json(read(out).get("pack.mcmeta")).getAsJsonObject("pack");
+        assertEquals(69, pack.get("min_format").getAsInt());
+        assertEquals(69, pack.get("max_format").getAsInt());
+        assertFalse(pack.has("pack_format"));
+    }
 }

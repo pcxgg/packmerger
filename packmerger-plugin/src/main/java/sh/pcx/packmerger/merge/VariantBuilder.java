@@ -31,7 +31,8 @@ import java.util.zip.ZipOutputStream;
  * ({@link Plan#SHARED}). Otherwise ({@link Plan#SEPARATE}) a zip of its own is built:
  * the overlays whose range covers the format are applied to the root in their listed
  * order (a later overlay wins, as on the client), the overlay folders are left out, and
- * {@code pack.mcmeta} declares exactly that format, without overlays or ranges.</p>
+ * {@code pack.mcmeta} declares exactly that format, without overlays ({@code pack_format}
+ * below format 65, {@code min_format}/{@code max_format} from 65 on).</p>
  *
  * <p>Entries are streamed from the merged zip, not held in memory, and written in sorted
  * order with fixed timestamps, so the same input always gives the same SHA-1.</p>
@@ -188,7 +189,21 @@ public final class VariantBuilder {
         return false;
     }
 
-    /** The variant's {@code pack.mcmeta}: the merged one with exactly {@code format}, no overlays or ranges. */
+    /**
+     * The first resource pack format (Minecraft 1.21.9, 25w31a) whose clients require
+     * {@code min_format} and {@code max_format} in {@code pack.mcmeta}. A pack that supports
+     * no older format must not declare {@code supported_formats}; {@code pack_format} is
+     * optional for it and required only to support older formats (minecraft.wiki,
+     * Pack.mcmeta and Java Edition 25w31a).
+     */
+    public static final int MIN_MAX_FORMAT_REQUIRED = 65;
+
+    /**
+     * The variant's {@code pack.mcmeta}: the merged one declaring exactly {@code format},
+     * without overlays. Below format 65 that is {@code pack_format}; from 65 on it is
+     * {@code min_format} and {@code max_format} (no {@code pack_format} or
+     * {@code supported_formats}), as those clients require.
+     */
     static JsonObject flattenedMcmeta(JsonObject mcmeta, int format) {
         JsonObject out = mcmeta == null ? new JsonObject() : mcmeta.deepCopy();
         out.remove("overlays");
@@ -196,7 +211,13 @@ public final class VariantBuilder {
         pack.remove("supported_formats");
         pack.remove("min_format");
         pack.remove("max_format");
-        pack.addProperty("pack_format", format);
+        pack.remove("pack_format");
+        if (format >= MIN_MAX_FORMAT_REQUIRED) {
+            pack.addProperty("min_format", format);
+            pack.addProperty("max_format", format);
+        } else {
+            pack.addProperty("pack_format", format);
+        }
         if (!pack.has("description")) pack.addProperty("description", "");
         out.add("pack", pack);
         return out;
