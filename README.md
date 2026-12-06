@@ -565,9 +565,10 @@ ranges, lists and `*/n` steps; no names). Checks run once a minute; `/pm fetch`
 shows the next scheduled check.
 
 `sha256: "<64 hex digits>"` pins a remote pack to one exact zip: a download
-with another hash is discarded, a cached copy with another hash is deleted
-instead of merged, and while the cached copy matches the pin nothing is
-downloaded.
+with another hash is discarded, a cached copy with another hash is set aside
+(not merged, kept as `<alias>.zip.unpinned` until a download matches the pin,
+used again if the pin is changed to match it), and while the cached copy
+matches the pin nothing is downloaded.
 
 ### Profiles / Presets
 

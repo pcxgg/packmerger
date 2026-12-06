@@ -720,6 +720,9 @@ public final class PluginPackStager {
                 zip = true;
             } else if (n.endsWith(".meta.json")) {
                 alias = n.substring(0, n.length() - ".meta.json".length());
+            } else if (n.endsWith(".zip.unpinned")) {
+                // A remote pack's cached copy set aside by a SHA-256 pin.
+                alias = n.substring(0, n.length() - ".zip.unpinned".length());
             } else {
                 continue;
             }

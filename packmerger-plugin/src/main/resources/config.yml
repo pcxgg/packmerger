@@ -86,8 +86,9 @@ priority:
 # sha256 (optional, ADDED in config-version 10): the SHA-256 the downloaded zip
 # must have (64 hex digits; a "sha256:" prefix is accepted). A download with
 # another hash is discarded and logged; a cached copy with another hash (after
-# you change the pin) is deleted, never merged. While the cached copy matches the
-# pin, no download is made at all. An invalid value skips the pack with a warning.
+# you change the pin) is never merged: it is set aside as <alias>.zip.unpinned,
+# replaced once a download matches the pin, and used again if you change the pin
+# back to match it. While the cached copy matches the pin, no download is made. An invalid value skips the pack with a warning.
 #
 # Environment-variable substitution is supported in url / auth fields —
 # write "${VAR_NAME}" to pull from the server process's environment rather

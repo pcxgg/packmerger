@@ -220,7 +220,7 @@ class RemotePackFetchTest {
     }
 
     @Test
-    void pinnedCacheThatDoesNotMatchIsDroppedAndRefetchedUnconditionally() throws Exception {
+    void pinnedCacheThatDoesNotMatchIsSetAsideAndRefetchedUnconditionally() throws Exception {
         body.set(bytes(500));
         RemotePackManager m = manager(0);
         assertEquals(FetchResult.Status.FETCHED, m.fetchInto(spec(url()), dir.toFile()).status());
@@ -229,6 +229,53 @@ class RemotePackFetchTest {
         assertNull(ifNoneMatch.get(), "no conditional request: the cached copy is not the pinned pack");
         assertEquals(FetchResult.Status.ERROR_NO_CACHE, r.status());
         assertFalse(Files.exists(dir.resolve("pack.zip")), "the unpinned copy is never merged");
+        assertEquals(500, Files.size(dir.resolve("pack.zip.unpinned")), "but it is kept, not deleted");
+        assertTrue(r.detail().contains("left out of the merge"), r.detail());
+    }
+
+    @Test
+    void aChangedPinKeepsTheCachedCopyWhenTheDownloadFailsAndRestoresItWhenThePinIsCorrected() throws Exception {
+        body.set(bytes(500));
+        RemotePackManager m = manager(0);
+        assertEquals(FetchResult.Status.FETCHED, m.fetchInto(spec(url()), dir.toFile()).status());
+
+        status.set(503); // origin down while the pin is changed (here: mistyped)
+        FetchResult r = m.fetchInto(pinned(url(), bytes(499)), dir.toFile());
+        assertEquals(FetchResult.Status.ERROR_NO_CACHE, r.status());
+        assertTrue(r.detail().contains("HTTP 503"), r.detail());
+        assertTrue(r.detail().contains("does not match the pinned SHA-256"), r.detail());
+        assertFalse(Files.exists(dir.resolve("pack.zip")));
+        assertTrue(Files.exists(dir.resolve("pack.zip.unpinned")));
+
+        // The pin is corrected to the cached content: used again without a download.
+        FetchResult fixed = m.fetchInto(pinned(url(), bytes(500)), dir.toFile());
+        assertEquals(FetchResult.Status.NOT_MODIFIED, fixed.status());
+        assertEquals(500, Files.size(dir.resolve("pack.zip")));
+        assertFalse(Files.exists(dir.resolve("pack.zip.unpinned")));
+    }
+
+    @Test
+    void aChangedPinReplacesTheCachedCopyOnlyOnceADownloadMatchesIt() throws Exception {
+        body.set(bytes(500));
+        RemotePackManager m = manager(0);
+        m.fetchInto(spec(url()), dir.toFile());
+        body.set(bytes(400)); // the origin now serves the newly pinned content
+        FetchResult r = m.fetchInto(pinned(url(), bytes(400)), dir.toFile());
+        assertEquals(FetchResult.Status.FETCHED, r.status());
+        assertEquals(400, Files.size(dir.resolve("pack.zip")));
+        assertFalse(Files.exists(dir.resolve("pack.zip.unpinned")), "the set-aside copy goes once replaced");
+    }
+
+    @Test
+    void removingThePinUsesTheSetAsideCopyAgain() throws Exception {
+        body.set(bytes(500));
+        RemotePackManager m = manager(0);
+        m.fetchInto(spec(url()), dir.toFile());
+        status.set(503);
+        m.fetchInto(pinned(url(), bytes(499)), dir.toFile());
+        FetchResult r = m.fetchInto(spec(url()), dir.toFile());
+        assertEquals(FetchResult.Status.ERROR_USING_CACHE, r.status(), "origin still down: the old copy is merged");
+        assertEquals(500, Files.size(dir.resolve("pack.zip")));
     }
 
     @Test

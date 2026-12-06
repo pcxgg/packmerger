@@ -174,29 +174,45 @@ public class RemotePackManager {
             return failure(spec, cacheFile, msg);
         }
 
-        // A pinned pack whose cached copy already has the pinned hash needs no download;
-        // a cached copy with another hash is not the pinned pack and is never merged.
-        if (spec.isPinned() && cacheFile.isFile()) {
-            String cached;
-            try {
-                cached = sha256Hex(cacheFile);
-            } catch (IOException e) {
-                cached = null;
+        // A cached copy that failed an earlier pin waits next to the cache, out of the merge.
+        // If the pin now accepts it (the pin was corrected, or removed), it is used again.
+        File setAside = new File(dir, spec.alias() + UNPINNED_SUFFIX);
+        if (setAside.isFile() && !cacheFile.isFile()) {
+            boolean accepted = !spec.isPinned() || spec.sha256().equals(sha256OrNull(setAside));
+            if (accepted) {
+                try {
+                    Files.move(setAside.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    logger.remote(spec.alias() + ": the cached copy set aside for not matching the previous pin "
+                            + "is used again (" + (spec.isPinned() ? "it matches the pin" : "no pin") + ")");
+                } catch (IOException e) {
+                    logger.debug("[remote] " + spec.alias() + ": could not restore " + setAside.getName() + ": "
+                            + e.getMessage());
+                }
             }
+        }
+
+        // A pinned pack whose cached copy already has the pinned hash needs no download.
+        // A cached copy with another hash is not the pinned pack: it is moved aside (out of
+        // the merge, not deleted) and replaced only by a download that matches the pin, so a
+        // mistyped pin or an unreachable origin does not lose it.
+        if (spec.isPinned() && cacheFile.isFile()) {
+            String cached = sha256OrNull(cacheFile);
             if (spec.sha256().equals(cached)) {
                 logger.debug("[remote] " + spec.alias() + ": cached copy matches the pinned SHA-256; not downloading");
                 return new FetchResult(spec.alias(), FetchResult.Status.NOT_MODIFIED,
                         "pinned SHA-256 matches the cached copy");
             }
-            logger.warning("[remote] " + spec.alias() + ": cached copy does not match the pinned sha256; discarding it");
             try {
-                Files.deleteIfExists(cacheFile.toPath());
+                Files.move(cacheFile.toPath(), setAside.toPath(), StandardCopyOption.REPLACE_EXISTING);
                 Files.deleteIfExists(metaFile.toPath());
             } catch (IOException e) {
-                String msg = "could not delete a cached copy that does not match the pinned sha256: " + e.getMessage();
+                String msg = "the cached copy does not match the pinned SHA-256 and could not be moved aside ("
+                        + e.getMessage() + "); left out of the merge";
                 logger.warning("[remote] " + spec.alias() + ": " + msg);
                 return new FetchResult(spec.alias(), FetchResult.Status.ERROR_NO_CACHE, msg);
             }
+            logger.warning("[remote] " + spec.alias() + ": the cached copy does not match the pinned SHA-256; "
+                    + "downloading the pinned pack (the old copy is kept as " + setAside.getName() + ")");
         }
 
         // Conditional headers only make sense while the cached zip is still there: if
@@ -273,6 +289,9 @@ public class RemotePackManager {
                 String previousSha256 = previousSha256(cacheFile, meta);
                 boolean changed = !downloadedSha256.equals(previousSha256);
                 Files.move(tmp.toPath(), cacheFile.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                if (setAside.isFile() && !setAside.delete()) {
+                    logger.debug("[remote] " + spec.alias() + ": could not delete " + setAside.getName());
+                }
 
                 // Capture conditional-request headers for next time
                 CachedMeta newMeta = new CachedMeta(
@@ -421,8 +440,24 @@ public class RemotePackManager {
     }
 
     private static FetchResult failure(RemoteSpec spec, File cacheFile, String msg) {
+        if (!cacheFile.isFile() && new File(cacheFile.getParentFile(), spec.alias() + UNPINNED_SUFFIX).isFile()) {
+            msg += "; the cached copy does not match the pinned SHA-256, so '" + spec.alias()
+                    + "' is left out of the merge (kept as " + spec.alias() + UNPINNED_SUFFIX
+                    + ", used again if the pin is changed to match it)";
+        }
         return new FetchResult(spec.alias(),
                 cacheFile.isFile() ? FetchResult.Status.ERROR_USING_CACHE : FetchResult.Status.ERROR_NO_CACHE, msg);
+    }
+
+    /** Suffix of a cached copy set aside because it does not match the pin; never merged. */
+    public static final String UNPINNED_SUFFIX = ".zip.unpinned";
+
+    private static String sha256OrNull(File file) {
+        try {
+            return sha256Hex(file);
+        } catch (IOException e) {
+            return null;
+        }
     }
 
     private static String tooLargeMessage(long size, MergeLimits caps) {

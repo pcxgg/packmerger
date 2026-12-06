@@ -372,6 +372,15 @@ class PluginPackStagerTest {
         assertTrue(new File(dir, "README.txt").exists());
     }
 
+    @Test
+    void pruneRemovesASetAsideCopyOnlyWithItsAlias(@TempDir File dir) throws IOException {
+        write(new File(dir, "keep.zip.unpinned"), "k");
+        write(new File(dir, "gone.zip.unpinned"), "g");
+        PluginPackStager.prune(dir, Set.of("keep"));
+        assertTrue(new File(dir, "keep.zip.unpinned").exists());
+        assertFalse(new File(dir, "gone.zip.unpinned").exists());
+    }
+
     // ---------------------------------------------------------------- watcher
 
     @Test
