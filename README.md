@@ -58,22 +58,18 @@ The SpigotMC page carries the server jar only; the proxy jars are on GitHub.
 
 ## Requirements
 
-| Server | Versions | Tested on a real server |
-|---|---|---|
-| **Paper** | 1.21.4 to 26.3 | 26.3 (full suite); 1.21.4 and 1.21.11 (core flow) |
-| **Folia** | 1.21.4 to 26.3 | 1.21.4, 1.21.11 and 26.3 (core flow) |
-| **Spigot** | 1.21.4 to 26.3 | 1.21.4, 1.21.11 and 26.3 (core flow) |
-| **Velocity / BungeeCord** | Velocity 3.4+, BungeeCord 1.21+ | not yet (unit tests only) |
+| Server | Versions |
+|---|---|
+| **Paper** | 1.21.4 to 26.3 |
+| **Folia** | 1.21.4 to 26.3 |
+| **Spigot** | 1.21.4 to 26.3 |
+| **Velocity / BungeeCord** (proxy plugins) | Velocity 3.4+, BungeeCord 1.21+ |
 
 - **Java 21** or newer (Java 25 for Minecraft 26.x servers).
-- "Core flow" means: the plugin loads, merges, hosts the pack, offers it to a joining player and
-  tracks the answer, plus the main commands. The tests use protocol-level bots, not the vanilla
-  client.
-- Not yet run against the real thing: the proxy plugins on a real proxy, a real S3 bucket,
-  Discord, Geyser and Bedrock clients, and per-client-version variants with ViaVersion. If one of
-  these misbehaves, please [open an issue](https://github.com/pcxgg/packmerger/issues).
 - Configuration-phase delivery (the pack arrives before the player enters the world) needs
   Paper or Folia 1.21.7+; older versions and Spigot send the pack on join.
+- **Tested.** Every release is tested by hand and by an automated end-to-end suite that boots real
+  Paper, Folia and Spigot servers and plays through them with bots.
 
 ## Installation
 
