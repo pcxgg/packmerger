@@ -180,4 +180,28 @@ class VariantBuilderTest {
         assertEquals(69, pack.get("max_format").getAsInt());
         assertFalse(pack.has("pack_format"));
     }
+
+    @Test
+    void storePrecompressedStoresPngAndOggInTheVariantToo() throws IOException {
+        File merged = zip(Map.of("pack.mcmeta", "{\"pack\":{\"pack_format\":46,\"description\":\"x\"}}",
+                "assets/a/textures/t.png", "png-bytes-png-bytes-png-bytes",
+                "assets/a/sounds/s.ogg", "ogg-bytes-ogg-bytes-ogg-bytes",
+                "assets/a/models/m.json", "{\"a\":1,\"a2\":1,\"a3\":1,\"a4\":1}"));
+        File stored = dir.resolve("stored.zip").toFile();
+        File deflated = dir.resolve("deflated.zip").toFile();
+        VariantBuilder.build(merged, 22, stored, 6, true);
+        VariantBuilder.build(merged, 22, deflated, 6, false);
+        try (ZipFile zf = new ZipFile(stored)) {
+            assertEquals(ZipEntry.STORED, zf.getEntry("assets/a/textures/t.png").getMethod());
+            assertEquals(ZipEntry.STORED, zf.getEntry("assets/a/sounds/s.ogg").getMethod());
+            assertEquals(ZipEntry.DEFLATED, zf.getEntry("assets/a/models/m.json").getMethod());
+        }
+        try (ZipFile zf = new ZipFile(deflated)) {
+            assertEquals(ZipEntry.DEFLATED, zf.getEntry("assets/a/textures/t.png").getMethod());
+        }
+        assertEquals(read(deflated), read(stored), "same content either way");
+        File again = dir.resolve("again.zip").toFile();
+        VariantBuilder.build(merged, 22, again, 6, true);
+        assertArrayEquals(Files.readAllBytes(stored.toPath()), Files.readAllBytes(again.toPath()), "deterministic");
+    }
 }

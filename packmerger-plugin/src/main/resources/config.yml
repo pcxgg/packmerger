@@ -386,7 +386,8 @@ merge:
 
     # Store PNG and OGG files uncompressed in the zip. Both formats are already
     # compressed, so deflating them again costs merge time for little or no gain;
-    # the zip can be slightly larger or smaller than with this off.
+    # the zip can be slightly larger or smaller than with this off. Applies to the
+    # per-client-version variant zips (distribution.variants) too.
     #
     # Valid values: true, false
     # Default: false

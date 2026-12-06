@@ -86,6 +86,16 @@ public final class VariantBuilder {
      * @param compressionLevel the deflate level (0-9)
      */
     public static void build(File merged, int format, File out, int compressionLevel) throws IOException {
+        build(merged, format, out, compressionLevel, false);
+    }
+
+    /**
+     * As {@link #build(File, int, File, int)}; with {@code storePrecompressed}
+     * ({@code merge.optimization.store-precompressed}) PNG and OGG entries are STORED, as in
+     * the merged pack.
+     */
+    public static void build(File merged, int format, File out, int compressionLevel, boolean storePrecompressed)
+            throws IOException {
         try (ZipFile zf = new ZipFile(merged)) {
             JsonObject mcmeta = null;
             ZipEntry metaEntry = zf.getEntry(MCMETA);
@@ -124,7 +134,18 @@ public final class VariantBuilder {
                  ZipOutputStream zos = new ZipOutputStream(os)) {
                 zos.setLevel(compressionLevel);
                 for (Map.Entry<String, String> e : sources.entrySet()) {
-                    zos.putNextEntry(DeterministicZip.entry(e.getKey()));
+                    ZipEntry entry = DeterministicZip.entry(e.getKey());
+                    if (storePrecompressed && e.getValue() != null && DeterministicZip.isPrecompressed(e.getKey())) {
+                        // Size and CRC come from the source's central directory: still streamed.
+                        ZipEntry source = zf.getEntry(e.getValue());
+                        if (source.getSize() >= 0 && source.getCrc() >= 0) {
+                            entry.setMethod(ZipEntry.STORED);
+                            entry.setSize(source.getSize());
+                            entry.setCompressedSize(source.getSize());
+                            entry.setCrc(source.getCrc());
+                        }
+                    }
+                    zos.putNextEntry(entry);
                     if (e.getValue() == null) {
                         zos.write(meta);
                     } else {

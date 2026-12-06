@@ -1161,7 +1161,8 @@ public class PackMergerBootstrap implements PackMergerApi {
             current.add(out.getName());
             try {
                 File temp = new File(dir, band.name() + ".zip.tmp");
-                VariantBuilder.build(mainFile, band.packFormat(), temp, configManager.getCompressionLevel());
+                VariantBuilder.build(mainFile, band.packFormat(), temp, configManager.getCompressionLevel(),
+                        configManager.getOutputOptimization().storePrecompressed());
                 java.nio.file.Files.move(temp.toPath(), out.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                 String sha = bytesToHex(computeSha1(out));
                 String variantUrl = sha.equals(mainSha1) ? null : UploadChain.Retry.standard(logger::warning)
