@@ -65,7 +65,7 @@ public class PackMergerCommand {
      *   ├── reload    — reload config and re-merge
      *   ├── merge     — re-stage plugin packs, merge and upload (no config reload)
      *   ├── validate  — validate current merged pack
- *   ├── lint [page] — lint the merged pack (page: show a page of the last run)
+ *   ├── lint [page] — lint the merged pack (page: a page of the last run, if no merge since)
  *   ├── diff [page] — the merged pack against the previous published pack
  *   ├── preview [&lt;player&gt;|confirm|cancel] — a candidate pack for one player, then publish or drop it
      *   ├── status    — show plugin status
@@ -222,7 +222,7 @@ public class PackMergerCommand {
     }
 
     /** The last {@code /pm lint} report's lines, for {@code /pm lint <page>}. */
-    private volatile List<String> lastLint;
+    private final ReportCache lastLint = new ReportCache();
 
     /**
      * Handles {@code /pm lint} (runs the linter, page 1) and {@code /pm lint <page>} (a page
@@ -232,12 +232,12 @@ public class PackMergerCommand {
     private int handleLint(CommandInvocation ctx, int page) {
         CommandSender sender = ctx.sender();
         MessageManager msg = plugin.getMessageManager();
-        List<String> last = lastLint;
+        File outputFile = plugin.getOutputFile();
+        List<String> last = lastLint.get(outputFile);
         if (page > 0 && last != null) {
             sendPage(sender, last, page, "lint", "/pm lint", lintReportFile());
             return 1;
         }
-        File outputFile = plugin.getOutputFile();
         if (!outputFile.exists()) {
             plugin.send(sender, msg.getMessage("validate.no-pack"));
             return 0;
@@ -256,9 +256,10 @@ public class PackMergerCommand {
                 }
                 sh.pcx.packmerger.merge.PackLinter linter = new sh.pcx.packmerger.merge.PackLinter(
                         plugin.getConfigManager().getLintMaxTextureSize(), plugin.currentVanillaAssets());
+                long stamp = outputFile.lastModified();
                 sh.pcx.packmerger.merge.PackLinter.Report report = linter.lint(outputFile);
                 List<String> lines = report.lines();
-                lastLint = lines;
+                if (outputFile.lastModified() == stamp) lastLint.put(outputFile, lines);
                 File reportFile = lintReportFile();
                 try {
                     Files.writeString(reportFile.toPath(), String.join(System.lineSeparator(), lines)
@@ -314,7 +315,7 @@ public class PackMergerCommand {
     }
 
     /** The last {@code /pm diff} lines, for {@code /pm diff <page>}. */
-    private volatile List<String> lastDiff;
+    private final ReportCache lastDiff = new ReportCache();
 
     /**
      * Handles {@code /pm diff} and {@code /pm diff <page>}: the current merged pack against
@@ -324,18 +325,19 @@ public class PackMergerCommand {
     private int handleDiff(CommandInvocation ctx, int page) {
         CommandSender sender = ctx.sender();
         MessageManager msg = plugin.getMessageManager();
-        List<String> last = lastDiff;
+        File outputFile = plugin.getOutputFile();
+        List<String> last = lastDiff.get(outputFile);
         if (page > 0 && last != null) {
             sendPage(sender, last, page, "diff", "/pm diff", diffReportFile());
             return 1;
         }
-        File outputFile = plugin.getOutputFile();
         if (!outputFile.exists()) {
             plugin.send(sender, msg.getMessage("validate.no-pack"));
             return 0;
         }
         plugin.scheduler().runAsync(() -> {
             try {
+                long stamp = outputFile.lastModified();
                 String sha1 = sh.pcx.packmerger.merge.PackFiles.sha1Hex(outputFile);
                 var current = sh.pcx.packmerger.merge.PackManifest.of(outputFile, sha1, java.time.Instant.now());
                 var base = plugin.getPublishedManifests().latestOtherThan(sha1);
@@ -352,7 +354,7 @@ public class PackMergerCommand {
                 lines.add(diff.summary());
                 lines.addAll(diff.lines());
                 List<String> body = diff.lines();
-                lastDiff = body;
+                if (outputFile.lastModified() == stamp) lastDiff.put(outputFile, body);
                 File reportFile = diffReportFile();
                 try {
                     Files.writeString(reportFile.toPath(), String.join(System.lineSeparator(), lines)
