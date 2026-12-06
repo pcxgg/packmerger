@@ -85,6 +85,12 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
     /** A download that makes no progress for this long is closed. */
     static final Duration STALL_TIMEOUT = Duration.ofSeconds(30);
 
+    /**
+     * A request whose line and headers have not all arrived this long after its first
+     * byte is closed (see {@link HeaderTimeoutExecutor}). A client sends them in one packet.
+     */
+    static final Duration HEADER_TIMEOUT = Duration.ofSeconds(10);
+
     /** Threads beyond the download slots, for HEAD/304/verification requests. */
     private static final int SPARE_THREADS = 16;
 
@@ -153,13 +159,15 @@ public class SelfHostProvider implements UploadProvider, UploadChain.Step {
             HttpServer http = HttpServer.create(new InetSocketAddress(port), 0);
             ScheduledExecutorService stallWatch = Executors.newSingleThreadScheduledExecutor(
                     daemonThreads("PackMerger-HTTP-watchdog"));
-            http.createContext("/", new PackHttpHandler(this::packFor, () -> rateLimiter, () -> paths,
-                    SLOT_WAIT, STALL_TIMEOUT, stallWatch));
             int threads = poolSize(config.getSelfHostRateLimit());
             ThreadPoolExecutor pool = new ThreadPoolExecutor(threads, threads, 60, TimeUnit.SECONDS,
                     new LinkedBlockingQueue<>(), daemonThreads("PackMerger-HTTP"));
             pool.allowCoreThreadTimeOut(true);
-            http.setExecutor(pool);
+            // Clients that are too slow sending the request headers are disconnected.
+            HeaderTimeoutExecutor headerLimit = new HeaderTimeoutExecutor(pool, HEADER_TIMEOUT, stallWatch);
+            http.createContext("/", new PackHttpHandler(this::packFor, () -> rateLimiter, () -> paths,
+                    SLOT_WAIT, STALL_TIMEOUT, stallWatch)).getFilters().add(headerLimit.filter());
+            http.setExecutor(headerLimit);
             http.start();
             server = http;
             executor = pool;
