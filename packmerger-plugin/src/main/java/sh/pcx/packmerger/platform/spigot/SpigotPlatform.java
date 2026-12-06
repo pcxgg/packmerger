@@ -92,9 +92,34 @@ public final class SpigotPlatform implements Platform {
         return plugin.getDescription().getVersion();
     }
 
+    /**
+     * Spigot has no "server is stopping" API (Paper's {@code Bukkit.isStopping()}). Counts
+     * as stopping once PackMerger is being disabled (on shutdown that is before its tasks
+     * are cancelled; {@code isEnabled()} is already {@code false} inside {@code onDisable})
+     * or the JVM is shutting down. Earlier phases of a shutdown, while other plugins are
+     * disabled, are not detected.
+     */
     @Override
     public boolean isStopping() {
-        return false;
+        return stopping(plugin.isEnabled(), SpigotPlatform::jvmShuttingDown);
+    }
+
+    static boolean stopping(boolean pluginEnabled, java.util.function.BooleanSupplier jvmShuttingDown) {
+        return !pluginEnabled || jvmShuttingDown.getAsBoolean();
+    }
+
+    /** @return {@code true} once the JVM runs its shutdown hooks (no hook can be added then) */
+    static boolean jvmShuttingDown() {
+        Thread probe = new Thread(() -> { });
+        try {
+            Runtime.getRuntime().addShutdownHook(probe);
+            Runtime.getRuntime().removeShutdownHook(probe);
+            return false;
+        } catch (IllegalStateException shutdownInProgress) {
+            return true;
+        } catch (SecurityException denied) {
+            return false;
+        }
     }
 
     @Override

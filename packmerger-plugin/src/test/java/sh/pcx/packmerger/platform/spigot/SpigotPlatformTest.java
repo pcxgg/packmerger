@@ -23,4 +23,12 @@ class SpigotPlatformTest {
         assertEquals(1, SpigotScheduler.ticks(10, TimeUnit.MILLISECONDS));
         assertEquals(2, SpigotScheduler.ticks(51, TimeUnit.MILLISECONDS));
     }
+
+    @Test
+    void stoppingOnceThePluginIsDisabledOrTheJvmShutsDown() {
+        assertFalse(SpigotPlatform.stopping(true, () -> false));
+        assertTrue(SpigotPlatform.stopping(false, () -> false), "PackMerger is being disabled");
+        assertTrue(SpigotPlatform.stopping(true, () -> true), "the JVM runs its shutdown hooks");
+        assertFalse(SpigotPlatform.jvmShuttingDown(), "a running test JVM is not shutting down");
+    }
 }
