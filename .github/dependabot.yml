@@ -15,8 +15,11 @@ updates:
           - minor
           - patch
 
-  # GitHub Actions pinned in .github/workflows/*.yml
+  # GitHub Actions, pinned to commit SHAs (version in a trailing comment) in
+  # .github/workflows/*.yml and in the composite action, which "/" alone does not cover.
   - package-ecosystem: github-actions
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/bootstrap-forks"
     schedule:
       interval: weekly
