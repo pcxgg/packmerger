@@ -801,11 +801,18 @@ distribution:
   # variant by the connection's protocol (distribution.proxy-notify relays them).
   # Players outside every band get the merged pack. Leave empty to turn it off.
   #
-  # Common protocol numbers and pack formats (Java Edition releases):
-  #   1.20 / 1.20.1   763 / 15      1.21 / 1.21.1     767 / 34
-  #   1.20.2          764 / 18      1.21.2 / 1.21.3   768 / 42
-  #   1.20.3 / 1.20.4 765 / 22      1.21.4            769 / 46
-  #   1.20.5 / 1.20.6 766 / 32      1.21.5            770 / 55
+  # Protocol numbers and resource pack formats of Java Edition releases (from the
+  # Minecraft Wiki's protocol version data, checked December 2026):
+  #   1.20 / 1.20.1   763 / 15      1.21.6            771 / 63
+  #   1.20.2          764 / 18      1.21.7 / 1.21.8   772 / 64
+  #   1.20.3 / 1.20.4 765 / 22      1.21.9 / 1.21.10  773 / 69
+  #   1.20.5 / 1.20.6 766 / 32      1.21.11           774 / 75
+  #   1.21 / 1.21.1   767 / 34      26.1 - 26.1.2     775 / 84
+  #   1.21.2 / 1.21.3 768 / 42      26.2              776 / 88
+  #   1.21.4          769 / 46      26.3              777 / 97 (97.1)
+  #   1.21.5          770 / 55
+  # pack-format takes the major number; from format 65 (1.21.9) a variant zip
+  # declares min_format/max_format, which covers every minor version of it.
   #
   # A separate zip declares one pack format, so give each format its own band (a
   # range of protocols only when they share the format).
