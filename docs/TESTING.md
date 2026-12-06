@@ -11,30 +11,35 @@ the JSON merger, orphan detection, the pack-format registry, profile/S3 config
 records, priority mutation, inspect rendering, update-version comparison, and the
 remote-pack static helpers.
 
-### Known gap — the I/O / orchestration layer
+### Known gap — the orchestration layer
 
-`PackMergeEngine`, `PackValidator`, `RemotePackManager.fetchAll`, `PackDistributor`,
-and the three upload providers all take a `PackMergerBootstrap` (and through it the
-Bukkit API) in their constructors, so they can't be unit-tested as-is. Closing
-this gap is a follow-up that needs one of:
+Much of the I/O layer now has tests of its own, without a Bukkit server:
 
-1. **Add [MockBukkit](https://github.com/MockBukkit/MockBukkit)** as a
-   `testImplementation` dependency and stand up a mock server in tests. Lowest
-   churn; lets the existing plugin-coupled classes be exercised directly.
-2. **Decouple the logic from the plugin** — extract the merge/validate/fetch/upload
-   logic behind plain interfaces that take only their inputs (files, config
-   records, an HTTP client), leaving the `PackMergerBootstrap`-aware classes as
-   thin adapters. More work, but the logic becomes testable without any Bukkit
-   harness and the seams help future maintenance.
+- **Remote packs**: `RemotePackManager` takes its own `HttpClient`, cache folder and time
+  limits in a package-private constructor; `RemotePackFetchTest` drives it against a local
+  `HttpServer` (200, 304 with the cached copy and with it deleted, size caps, SHA-256 pins,
+  a body that stalls, a download past its deadline).
+- **Validation**: `PackValidator` has a constructor that takes its settings and a log
+  (`PackValidatorTest`, `PackValidatorFormatTest`).
+- **Uploads**: the self-host HTTP handler and its header time limit run against a real JDK
+  `HttpServer` (`PackHttpHandlerTest`, `HeaderTimeoutExecutorTest`, `SelfHostVariantsTest`);
+  the Polymath request body (`PolymathMultipartTest`); the S3 provider against an in-memory
+  backend, including retention during a publish with variants (`S3UploadProviderTest`; no
+  MinIO SDK, no real bucket); the provider chain and its retry (`UploadChainTest`).
+- **End to end**: the plugwright suites (`src/test/e2e`, a real Paper/Folia/Spigot server
+  driven by protocol-level bots, see the README) cover merging, self-host serving,
+  distribution, reloads and the command surface.
 
-Highest-value targets once a harness exists:
+Still without a unit test, because these classes take a `PackMergerBootstrap`:
+`PackMergeEngine` (including `mergeCandidate` for `/pm preview`), `PackDistributor`, the
+publish path in `PackMergerBootstrap` (`publish`, `publishVariants`, the presigned-URL
+refresh), and the `SelfHostProvider` and `PolymathUploadProvider` classes themselves.
+A validation error followed by a rollback is not covered by either suite (the e2e suite
+covers only `pack-format-check: "warn"` shipping the pack).
 
-- **merge → validate → rollback**: a validation failure must keep the previous
-  `<output>.zip` live and fire `PackValidationFailedEvent` with `rolledBack=true`.
-- **`RemotePackManager` against a stub `HttpServer`**: 200 / 304 ETag-reuse,
-  HTTPS-only rejection (unless `allow-http`), and fetch-fail-falls-back-to-cache.
-- **upload providers**: a `SelfHostProvider` loopback round-trip (serve + the 429
-  rate-limit path) and `PolymathUploadProvider` error/timeout handling.
+Not exercised anywhere in this repository: a real S3 bucket, a Polymath instance, a real
+Velocity or BungeeCord proxy, Geyser or a Bedrock client, a Discord webhook, and a vanilla
+Minecraft client.
 
 ## Manual smoke test (per release)
 
