@@ -53,11 +53,43 @@ class RemotePackFetchTest {
                 out.write(b);
             }
         });
+        // Sends the headers and 10 of 1000 bytes, then nothing until the test ends.
+        server.createContext("/stall.zip", ex -> {
+            ex.sendResponseHeaders(200, 1000);
+            OutputStream out = ex.getResponseBody();
+            out.write(bytes(10));
+            out.flush();
+            try {
+                release.await(30, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+            ex.close();
+        });
+        // Sends a byte every 50 ms, forever: never idle, never done.
+        server.createContext("/trickle.zip", ex -> {
+            ex.sendResponseHeaders(200, 0);
+            OutputStream out = ex.getResponseBody();
+            try {
+                while (release.getCount() > 0) {
+                    out.write(7);
+                    out.flush();
+                    Thread.sleep(50);
+                }
+            } catch (IOException | InterruptedException ignored) {
+                // client gave up
+            }
+            ex.close();
+        });
+        server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool());
         server.start();
     }
 
+    private final java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+
     @AfterEach
     void stop() {
+        release.countDown();
         server.stop(0);
     }
 
@@ -259,5 +291,62 @@ class RemotePackFetchTest {
         assertEquals(-1, RemotePackManager.copyCapped(new java.io.ByteArrayInputStream(bytes(11)), f.toPath(), 10));
         assertEquals(10, RemotePackManager.copyCapped(new java.io.ByteArrayInputStream(bytes(10)), f.toPath(), 10));
         assertEquals(11, RemotePackManager.copyCapped(new java.io.ByteArrayInputStream(bytes(11)), f.toPath(), 0));
+    }
+
+    private RemotePackManager manager(RemotePackManager.Timeouts timeouts) {
+        RemotePackManager.Log log = new RemotePackManager.Log() {
+            @Override public void remote(String m) { logs.add(m); }
+            @Override public void warning(String m) { warnings.add(m); }
+            @Override public void debug(String m) { logs.add(m); }
+        };
+        return new RemotePackManager(log, HttpClient.newHttpClient(), dir.toFile(),
+                () -> new MergeLimits(0, 0, 0, 0), timeouts);
+    }
+
+    private String url(String path) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + path;
+    }
+
+    @Test
+    void anOriginThatStallsMidBodyIsAbortedAfterTheIdleTimeoutAndTheCacheKept() throws IOException {
+        Files.write(dir.resolve("pack.zip"), bytes(10));
+        long start = System.nanoTime();
+        FetchResult r = manager(new RemotePackManager.Timeouts(java.time.Duration.ofMillis(300),
+                java.time.Duration.ofSeconds(20))).fetchInto(spec(url("/stall.zip")), dir.toFile());
+        long tookMs = (System.nanoTime() - start) / 1_000_000;
+        assertEquals(FetchResult.Status.ERROR_USING_CACHE, r.status());
+        assertTrue(r.detail().contains("stalled"), r.detail());
+        assertTrue(tookMs < 5_000, "returned after " + tookMs + " ms");
+        assertEquals(10, Files.size(dir.resolve("pack.zip")), "cached copy untouched");
+        assertFalse(Files.exists(dir.resolve("pack.zip.part")));
+    }
+
+    @Test
+    void aDownloadThatNeverEndsIsAbortedAtTheOverallDeadline() {
+        long start = System.nanoTime();
+        FetchResult r = manager(new RemotePackManager.Timeouts(java.time.Duration.ofSeconds(5),
+                java.time.Duration.ofSeconds(1))).fetchInto(spec(url("/trickle.zip")), dir.toFile());
+        long tookMs = (System.nanoTime() - start) / 1_000_000;
+        assertEquals(FetchResult.Status.ERROR_NO_CACHE, r.status());
+        assertTrue(r.detail().contains("did not finish within 1 s"), r.detail());
+        assertTrue(tookMs < 5_000, "returned after " + tookMs + " ms");
+    }
+
+    @Test
+    void aStalledFetchEndsSoTheCallersGuardIsReleased() throws Exception {
+        // What a reload or scheduled refresh does: hold a guard around fetchAll.
+        java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean();
+        RemotePackManager m = manager(new RemotePackManager.Timeouts(java.time.Duration.ofMillis(300),
+                java.time.Duration.ofSeconds(2)));
+        java.util.concurrent.CompletableFuture<Void> work = java.util.concurrent.CompletableFuture.runAsync(() -> {
+            running.set(true);
+            try {
+                m.fetchAll(List.of(spec(url("/stall.zip"))), RemotePackManager.Trigger.MANUAL);
+            } finally {
+                running.set(false);
+            }
+        });
+        work.get(10, java.util.concurrent.TimeUnit.SECONDS);
+        assertFalse(running.get());
     }
 }

@@ -57,10 +57,22 @@ public class RemotePackManager {
         void debug(String message);
     }
 
+    /**
+     * How long a download may take: {@code idle} without a byte arriving (a stalled
+     * origin), {@code total} from sending the request to the last byte. Without these a
+     * response that stops mid-body blocked its caller (a reload, the scheduled refresh)
+     * for good: {@link HttpRequest#timeout} only covers the wait for the headers.
+     */
+    public record Timeouts(Duration idle, Duration total) {
+        /** 60 s without data, 10 minutes overall. */
+        public static final Timeouts DEFAULT = new Timeouts(Duration.ofSeconds(60), Duration.ofMinutes(10));
+    }
+
     private final Log logger;
     private final HttpClient client;
     private final File cacheDir;
     private final Supplier<MergeLimits> limits;
+    private final Timeouts timeouts;
 
     public RemotePackManager(PackMergerBootstrap plugin) {
         this(pluginLog(plugin),
@@ -75,10 +87,16 @@ public class RemotePackManager {
 
     /** Visible for testing: a fetcher with its own client, cache folder and caps. */
     RemotePackManager(Log logger, HttpClient client, File cacheDir, Supplier<MergeLimits> limits) {
+        this(logger, client, cacheDir, limits, Timeouts.DEFAULT);
+    }
+
+    /** Visible for testing: as above, with its own download time limits. */
+    RemotePackManager(Log logger, HttpClient client, File cacheDir, Supplier<MergeLimits> limits, Timeouts timeouts) {
         this.logger = logger;
         this.client = client;
         this.cacheDir = cacheDir;
         this.limits = limits;
+        this.timeouts = timeouts;
     }
 
     private static Log pluginLog(PackMergerBootstrap plugin) {
@@ -189,7 +207,7 @@ public class RemotePackManager {
         try {
             req = HttpRequest.newBuilder()
                     .uri(URI.create(resolvedUrl))
-                    .timeout(Duration.ofMinutes(5))
+                    .timeout(timeouts.total())
                     .GET();
         } catch (IllegalArgumentException e) {
             String msg = "invalid URL " + shownUrl;
@@ -202,9 +220,13 @@ public class RemotePackManager {
 
         File tmp = new File(dir, spec.alias() + ".zip.part");
         try {
-            HttpResponse<InputStream> resp = client.send(req.build(), HttpResponse.BodyHandlers.ofInputStream());
+            long deadline = System.nanoTime() + timeouts.total().toNanos();
+            HttpResponse<java.util.concurrent.Flow.Publisher<List<java.nio.ByteBuffer>>> resp =
+                    client.send(req.build(), HttpResponse.BodyHandlers.ofPublisher());
             int code = resp.statusCode();
-            try (InputStream body = resp.body()) {
+            TimedBody timedBody = new TimedBody(timeouts.idle(), timeouts.total(), deadline);
+            resp.body().subscribe(timedBody);
+            try (InputStream body = timedBody) {
                 if (code == 304) {
                     if (!cacheFile.isFile()) {
                         String msg = "304 Not Modified but no cached copy to use";
@@ -269,6 +291,132 @@ public class RemotePackManager {
             String msg = e.getClass().getSimpleName() + ": " + redactMessage(e.getMessage(), resolvedUrl, shownUrl);
             logger.warning("[remote] " + spec.alias() + ": " + msg);
             return failure(spec, cacheFile, msg);
+        }
+    }
+
+    /** A download that stalled or ran past its overall time limit. */
+    static final class DownloadTimeoutException extends IOException {
+        DownloadTimeoutException(String message) {
+            super(message);
+        }
+    }
+
+    /**
+     * A response body read with time limits: each read waits at most {@code idle} for the
+     * next chunk, and none past {@code deadline}. On a timeout the response is cancelled
+     * (closing the connection) and the read throws {@link DownloadTimeoutException}, so the
+     * caller always gets control back.
+     */
+    static final class TimedBody extends InputStream
+            implements java.util.concurrent.Flow.Subscriber<List<java.nio.ByteBuffer>> {
+
+        private static final Object END = new Object();
+
+        private final java.util.concurrent.BlockingQueue<Object> queue = new java.util.concurrent.LinkedBlockingQueue<>();
+        private final long idleNanos;
+        private final Duration idle;
+        private final Duration total;
+        private final long deadline;
+        private volatile java.util.concurrent.Flow.Subscription subscription;
+        private java.util.Iterator<java.nio.ByteBuffer> chunks;
+        private java.nio.ByteBuffer current;
+        private boolean finished;
+
+        TimedBody(Duration idle, Duration total, long deadlineNanoTime) {
+            this.idle = idle;
+            this.total = total;
+            this.idleNanos = idle.toNanos();
+            this.deadline = deadlineNanoTime;
+        }
+
+        @Override
+        public void onSubscribe(java.util.concurrent.Flow.Subscription s) {
+            subscription = s;
+            s.request(1);
+        }
+
+        @Override
+        public void onNext(List<java.nio.ByteBuffer> item) {
+            queue.offer(item);
+        }
+
+        @Override
+        public void onError(Throwable t) {
+            queue.offer(t);
+        }
+
+        @Override
+        public void onComplete() {
+            queue.offer(END);
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int n = read(one, 0, 1);
+            return n < 0 ? -1 : one[0] & 0xff;
+        }
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) return 0;
+            while (current == null || !current.hasRemaining()) {
+                if (chunks != null && chunks.hasNext()) {
+                    current = chunks.next();
+                    continue;
+                }
+                if (finished) return -1;
+                if (chunks != null) {
+                    chunks = null;
+                    subscription.request(1); // this list is consumed: ask for the next one
+                }
+                Object next = poll();
+                if (next == END) {
+                    finished = true;
+                    return -1;
+                }
+                if (next instanceof Throwable t) {
+                    finished = true;
+                    throw t instanceof IOException io ? io : new IOException(t.getMessage(), t);
+                }
+                chunks = ((List<java.nio.ByteBuffer>) next).iterator();
+            }
+            int n = Math.min(len, current.remaining());
+            current.get(b, off, n);
+            return n;
+        }
+
+        private Object poll() throws IOException {
+            long left = deadline - System.nanoTime();
+            try {
+                Object next = left <= 0 ? queue.poll() : queue.poll(Math.min(idleNanos, left),
+                        java.util.concurrent.TimeUnit.NANOSECONDS);
+                if (next != null) return next;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                close();
+                throw new java.io.InterruptedIOException("download interrupted");
+            }
+            close();
+            if (deadline - System.nanoTime() <= 0) {
+                throw new DownloadTimeoutException("download did not finish within " + describe(total) + "; aborted");
+            }
+            throw new DownloadTimeoutException("no data received for " + describe(idle) + " (stalled download); aborted");
+        }
+
+        @Override
+        public void close() {
+            finished = true;
+            java.util.concurrent.Flow.Subscription s = subscription;
+            if (s != null) s.cancel();
+        }
+
+        private static String describe(Duration d) {
+            long seconds = d.toSeconds();
+            if (seconds >= 60 && seconds % 60 == 0) return (seconds / 60) + " min";
+            if (seconds > 0) return seconds + " s";
+            return d.toMillis() + " ms";
         }
     }
 
