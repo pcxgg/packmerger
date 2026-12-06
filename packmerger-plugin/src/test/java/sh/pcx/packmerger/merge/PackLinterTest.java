@@ -128,7 +128,7 @@ class PackLinterTest {
         PackLinter.Report without = new PackLinter(0, null).lint(zip(tmp, files));
         assertEquals(List.of(), without.findings());
 
-        PackLinter.Report with = new PackLinter(0, VanillaAssetsTest.index()).lint(zip(tmp, files));
+        PackLinter.Report with = new PackLinter(0, VanillaAssetsTest.indexWithSounds()).lint(zip(tmp, files));
         assertTrue(with.notes().isEmpty());
         assertEquals(List.of("[missing-model] assets/x/models/block/b.json: references missing model minecraft:block/cube_al"),
                 lines(with, PackLinter.Category.MISSING_MODEL));
@@ -155,5 +155,30 @@ class PackLinterTest {
         assertArrayEquals(new int[] {32, 64}, PackLinter.pngSize(png(32, 64)));
         assertNull(PackLinter.pngSize(b("not a png at all, really not")));
         assertNull(PackLinter.pngSize(new byte[5]));
+    }
+
+    @Test
+    void soundReferencesAreCheckedAgainstThePackAndTheVanillaSoundList(@TempDir File tmp) throws IOException {
+        Map<String, byte[]> files = new LinkedHashMap<>();
+        files.put("pack.mcmeta", b(MCMETA));
+        files.put("assets/x/sounds/gun/shot.ogg", b("ogg"));
+        files.put("assets/x/sounds.json", b("{"
+                + "\"gun.shot\":{\"sounds\":[\"x:gun/shot\",{\"name\":\"x:gun/shto\",\"volume\":0.5}]},"
+                + "\"gun.cave\":{\"sounds\":[\"ambient/cave/cave1\",\"minecraft:ambient/cave/cave99\"]},"
+                + "\"gun.alias\":{\"sounds\":[{\"name\":\"x:gun.shot\",\"type\":\"event\"}]}}"));
+
+        PackLinter.Report without = new PackLinter(0, null).lint(zip(tmp, files));
+        assertEquals(List.of("[missing-sound] assets/x/sounds.json: event gun.shot references missing sound x:gun/shto"),
+                lines(without, PackLinter.Category.MISSING_SOUND), "minecraft sounds are assumed vanilla without the list");
+
+        PackLinter.Report jarOnly = new PackLinter(0, VanillaAssetsTest.index()).lint(zip(tmp, files));
+        assertEquals(1, lines(jarOnly, PackLinter.Category.MISSING_SOUND).size(), "an index without sounds checks none");
+        assertTrue(jarOnly.notes().stream().anyMatch(n -> n.contains("no sound list")), jarOnly.notes().toString());
+
+        PackLinter.Report with = new PackLinter(0, VanillaAssetsTest.indexWithSounds()).lint(zip(tmp, files));
+        assertEquals(List.of(
+                "[missing-sound] assets/x/sounds.json: event gun.cave references missing sound minecraft:ambient/cave/cave99",
+                "[missing-sound] assets/x/sounds.json: event gun.shot references missing sound x:gun/shto"),
+                lines(with, PackLinter.Category.MISSING_SOUND));
     }
 }

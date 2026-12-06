@@ -33,7 +33,7 @@ import java.util.zip.GZIPOutputStream;
  * <p>The index comes from the client jar named by Mojang's version manifest: the manifest
  * gives the version's JSON, which gives the client jar's URL and SHA-1. The jar is streamed
  * (only entry names and the atlas definitions are read, nothing is extracted), its SHA-1 is
- * checked, and the index is cached as {@code <cache>/<version>.idx.gz}, so the download
+ * checked, the version's asset index adds the sound files (not in the jar), and the index is cached as {@code <cache>/<version>.idx.gz}, so the download
  * happens once per Minecraft version.</p>
  *
  * <p>Everything runs on the executor passed to {@link #ensure}. When the download fails
@@ -141,6 +141,16 @@ public final class VanillaAssets {
         if (cached.isFile()) {
             try (InputStream in = new GZIPInputStream(Files.newInputStream(cached.toPath()))) {
                 VanillaAssetIndex index = VanillaAssetIndex.read(in);
+                if (index.version().equals(version) && !index.hasAssetObjects()) {
+                    // Cached before sounds were indexed: add them if Mojang is reachable.
+                    try {
+                        index = index.withAssetObjects(assetObjects(versionJson(version, manifestUrl)));
+                        save(index, cached);
+                    } catch (IOException | RuntimeException e) {
+                        log.warning("Could not add the sounds to the vanilla asset index (" + e.getMessage()
+                                + "); minecraft: sound references are not checked");
+                    }
+                }
                 if (index.version().equals(version)) {
                     current = index;
                     failure = null;
@@ -172,6 +182,42 @@ public final class VanillaAssets {
     }
 
     private VanillaAssetIndex download(String version, String manifestUrl) throws IOException {
+        JsonObject versionJson = versionJson(version, manifestUrl);
+        VanillaAssetIndex index = clientJarIndex(version, versionJson);
+        try {
+            return index.withAssetObjects(assetObjects(versionJson));
+        } catch (IOException | RuntimeException e) {
+            log.warning("Could not read the asset index of Minecraft " + version + " (" + e.getMessage()
+                    + "); minecraft: sound references are not checked");
+            return index;
+        }
+    }
+
+    /**
+     * The keys of the version's asset index {@code objects} (sounds and other launcher
+     * assets that are not in the client jar), SHA-1 checked.
+     */
+    private java.util.Set<String> assetObjects(JsonObject versionJson) throws IOException {
+        JsonObject assetIndex = versionJson.has("assetIndex") && versionJson.get("assetIndex").isJsonObject()
+                ? versionJson.getAsJsonObject("assetIndex") : null;
+        if (assetIndex == null || !assetIndex.has("url")) throw new IOException("the version JSON names no asset index");
+        String expectedSha1 = assetIndex.has("sha1") ? assetIndex.get("sha1").getAsString() : null;
+        MessageDigest sha1 = sha1();
+        java.util.Set<String> keys;
+        try (InputStream raw = fetcher.open(URI.create(assetIndex.get("url").getAsString()));
+             DigestInputStream in = new DigestInputStream(raw, sha1)) {
+            byte[] json = in.readAllBytes();
+            keys = VanillaAssetIndex.assetObjectKeys(new java.io.ByteArrayInputStream(json));
+        }
+        String actual = HexFormat.of().formatHex(sha1.digest());
+        if (expectedSha1 != null && !expectedSha1.equalsIgnoreCase(actual)) {
+            throw new IOException("asset index SHA-1 mismatch (expected " + expectedSha1 + ", got " + actual + ")");
+        }
+        return keys;
+    }
+
+    /** The version JSON of {@code version}, found through the manifest. */
+    private JsonObject versionJson(String version, String manifestUrl) throws IOException {
         JsonObject manifest = readJson(URI.create(manifestUrl));
         String versionUrl = null;
         JsonElement versions = manifest.get("versions");
@@ -186,8 +232,11 @@ public final class VanillaAssets {
             }
         }
         if (versionUrl == null) throw new IOException("Minecraft " + version + " is not in the version manifest");
+        return readJson(URI.create(versionUrl));
+    }
 
-        JsonObject versionJson = readJson(URI.create(versionUrl));
+    /** The index of the client jar's {@code assets/minecraft/} files, SHA-1 checked. */
+    private VanillaAssetIndex clientJarIndex(String version, JsonObject versionJson) throws IOException {
         JsonObject client = versionJson.has("downloads") && versionJson.get("downloads").isJsonObject()
                 && versionJson.getAsJsonObject("downloads").has("client")
                 ? versionJson.getAsJsonObject("downloads").getAsJsonObject("client") : null;

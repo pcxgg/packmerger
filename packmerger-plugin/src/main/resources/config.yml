@@ -1051,7 +1051,9 @@ validation:
     # On first use for a Minecraft version, PackMerger reads Mojang's version
     # manifest, streams that version's client jar from Mojang's servers (about
     # 30 MB, SHA-1 checked; only the file names and the atlas definitions are
-    # read, nothing is extracted) and caches the index in
+    # read, nothing is extracted), adds the sound file names from that version's
+    # asset index (about 0.6 MB, SHA-1 checked; sounds are not in the jar) and
+    # caches the index in
     # cache/vanilla-assets/<version>.idx.gz. This runs in the background; until
     # it is ready, or when the download fails (no outbound internet), checks
     # behave as with this off and the console says why. /pm lint and /pm reload
@@ -1067,8 +1069,8 @@ validation:
     manifest-url: "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json"
 
   # /pm lint checks the merged pack for font codepoint collisions, invalid file
-  # names, missing models and textures, textures outside the block/item atlas,
-  # and oversized textures. It runs only when you ask; the report is also
+  # names, missing models, textures and sounds (sounds.json), textures outside
+  # the block/item atlas, and oversized textures. It runs only when you ask; the report is also
   # written to output/lint-report.txt. ADDED in config-version 9.
   lint:
     # Largest texture width or height, in pixels, before /pm lint reports it.

@@ -47,6 +47,33 @@ class VanillaAssetsTest {
         return VanillaAssetIndex.fromClientJar(new ByteArrayInputStream(clientJar()), "1.21.4");
     }
 
+    /** The objects of a version asset index, in the shape of Mojang's (checked against 26.3's, id 34). */
+    static final String ASSET_INDEX = "{\"objects\":{"
+            + "\"minecraft/sounds.json\":{\"hash\":\"aa\",\"size\":1},"
+            + "\"minecraft/sounds/ambient/cave/cave1.ogg\":{\"hash\":\"bb\",\"size\":2},"
+            + "\"icons/icon_16x16.png\":{\"hash\":\"cc\",\"size\":3}}}";
+
+    /** {@link #index()} plus the asset index objects (sounds). */
+    static VanillaAssetIndex indexWithSounds() throws IOException {
+        return index().withAssetObjects(VanillaAssetIndex.assetObjectKeys(
+                new ByteArrayInputStream(ASSET_INDEX.getBytes(StandardCharsets.UTF_8))));
+    }
+
+    @Test
+    void assetObjectsAddTheSoundsUnderAssetsMinecraft() throws IOException {
+        VanillaAssetIndex index = indexWithSounds();
+        assertTrue(index.hasAssetObjects());
+        assertFalse(index().hasAssetObjects());
+        assertTrue(index.contains("assets/minecraft/sounds/ambient/cave/cave1.ogg"));
+        assertTrue(index.contains("assets/minecraft/textures/block/stone.png"), "the jar's files are kept");
+        assertFalse(index.contains("assets/icons/icon_16x16.png"), "only the minecraft namespace");
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        index.write(out);
+        VanillaAssetIndex read = VanillaAssetIndex.read(new ByteArrayInputStream(out.toByteArray()));
+        assertTrue(read.hasAssetObjects());
+        assertTrue(read.contains("assets/minecraft/sounds/ambient/cave/cave1.ogg"));
+    }
+
     private static final VanillaAssets.Log SILENT = new VanillaAssets.Log() {
         @Override
         public void info(String message) {
@@ -87,11 +114,15 @@ class VanillaAssetsTest {
         final List<String> requests = new ArrayList<>();
         final byte[] jar;
         String jarSha1;
+        String assetIndexSha1;
         boolean offline;
+        boolean noAssetIndex;
 
         FakeMojang() throws Exception {
             jar = clientJar();
             jarSha1 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1").digest(jar));
+            assetIndexSha1 = HexFormat.of().formatHex(MessageDigest.getInstance("SHA-1")
+                    .digest(ASSET_INDEX.getBytes(StandardCharsets.UTF_8)));
         }
 
         @Override
@@ -102,7 +133,10 @@ class VanillaAssetsTest {
                 case "/manifest.json" -> "{\"versions\":[{\"id\":\"1.21.3\",\"url\":\"https://meta.test/old.json\"},"
                         + "{\"id\":\"1.21.4\",\"url\":\"https://meta.test/1.21.4.json\"}]}";
                 case "/1.21.4.json" -> "{\"downloads\":{\"client\":{\"sha1\":\"" + jarSha1
-                        + "\",\"url\":\"https://files.test/client.jar\"}}}";
+                        + "\",\"url\":\"https://files.test/client.jar\"}}"
+                        + (noAssetIndex ? "" : ",\"assetIndex\":{\"id\":\"19\",\"sha1\":\"" + assetIndexSha1
+                        + "\",\"url\":\"https://meta.test/indexes/19.json\"}") + "}";
+                case "/indexes/19.json" -> ASSET_INDEX;
                 case "/client.jar" -> null;
                 default -> throw new IOException("404 " + uri);
             };
@@ -119,9 +153,11 @@ class VanillaAssetsTest {
         assertNotNull(index);
         assertSame(index, assets.current("1.21.4"));
         assertNull(assets.current("1.21.5"));
-        assertEquals(3, mojang.requests.size());
+        assertEquals(4, mojang.requests.size(), "manifest, version JSON, client jar, asset index");
         assertTrue(assets.cacheFile("1.21.4").isFile());
-        assertTrue(assets.describe("1.21.4").contains("4 files"));
+        assertTrue(index.hasAssetObjects());
+        assertTrue(index.contains("assets/minecraft/sounds/ambient/cave/cave1.ogg"));
+        assertTrue(assets.describe("1.21.4").contains("6 files"), assets.describe("1.21.4"));
 
         FakeMojang offline = new FakeMojang();
         offline.offline = true;
@@ -168,5 +204,50 @@ class VanillaAssetsTest {
         VanillaAssets assets = new VanillaAssets(cache, uri -> null, SILENT);
         assertEquals(".._.._x.idx.gz", assets.cacheFile("../../x").getName());
         assertEquals(cache, assets.cacheFile("../../x").getParentFile());
+    }
+
+    @Test
+    void withoutAnAssetIndexTheJarIndexIsStillUsed(@TempDir File cache) throws Exception {
+        FakeMojang mojang = new FakeMojang();
+        mojang.noAssetIndex = true;
+        VanillaAssetIndex index = new VanillaAssets(cache, mojang, SILENT).load("1.21.4", "https://meta.test/manifest.json");
+        assertNotNull(index);
+        assertFalse(index.hasAssetObjects());
+    }
+
+    @Test
+    void aWrongAssetIndexHashLeavesTheSoundsOut(@TempDir File cache) throws Exception {
+        FakeMojang mojang = new FakeMojang();
+        mojang.assetIndexSha1 = "0".repeat(40);
+        List<String> warnings = new ArrayList<>();
+        VanillaAssets assets = new VanillaAssets(cache, mojang, new VanillaAssets.Log() {
+            @Override public void info(String message) { }
+            @Override public void warning(String message) { warnings.add(message); }
+        });
+        VanillaAssetIndex index = assets.load("1.21.4", "https://meta.test/manifest.json");
+        assertNotNull(index);
+        assertFalse(index.hasAssetObjects());
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("asset index SHA-1 mismatch")), warnings.toString());
+    }
+
+    @Test
+    void anIndexCachedWithoutSoundsGetsThem(@TempDir File cache) throws Exception {
+        FakeMojang mojang = new FakeMojang();
+        VanillaAssets assets = new VanillaAssets(cache, mojang, SILENT);
+        // An index cached by an earlier version (no sound list).
+        cache.mkdirs();
+        try (java.io.OutputStream out = new java.util.zip.GZIPOutputStream(
+                java.nio.file.Files.newOutputStream(assets.cacheFile("1.21.4").toPath()))) {
+            index().write(out);
+        }
+        VanillaAssetIndex loaded = assets.load("1.21.4", "https://meta.test/manifest.json");
+        assertTrue(loaded.hasAssetObjects());
+        assertFalse(mojang.requests.contains("https://files.test/client.jar"), "the jar is not downloaded again");
+
+        FakeMojang offline = new FakeMojang();
+        offline.offline = true;
+        VanillaAssetIndex again = new VanillaAssets(cache, offline, SILENT).load("1.21.4", "https://meta.test/manifest.json");
+        assertTrue(again.hasAssetObjects(), "the upgraded index was cached");
+        assertTrue(offline.requests.isEmpty());
     }
 }

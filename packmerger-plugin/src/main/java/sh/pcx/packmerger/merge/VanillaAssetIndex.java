@@ -27,7 +27,10 @@ import java.util.zip.ZipInputStream;
  *
  * <p>It holds the names of the files under {@code assets/minecraft/} in the client jar,
  * plus the vanilla atlas definitions ({@code assets/minecraft/atlases/*.json}, a few KB)
- * so atlas coverage can be checked. No asset content is kept.</p>
+ * so atlas coverage can be checked. Sounds are not in the client jar: the launcher
+ * downloads them through the version's asset index, whose {@code objects} keys
+ * ({@code minecraft/sounds/...}) are added by {@link #withAssetObjects} when that index
+ * could be read ({@link #hasAssetObjects()}). No asset content is kept.</p>
  *
  * <p>Built by {@link #fromClientJar} and cached on disk by {@link VanillaAssets}.</p>
  */
@@ -36,14 +39,56 @@ public final class VanillaAssetIndex {
     /** First line of the cache file; a different line means the file is from another format. */
     static final String HEADER = "# PackMerger vanilla asset index v1";
 
+    /** Line marking an index that includes the asset index objects (sounds). */
+    private static final String OBJECTS_LINE = "@objects";
+
     private final String version;
     private final Set<String> paths;
     private final Map<String, String> atlases;
+    private final boolean assetObjects;
 
     VanillaAssetIndex(String version, Set<String> paths, Map<String, String> atlases) {
+        this(version, paths, atlases, false);
+    }
+
+    VanillaAssetIndex(String version, Set<String> paths, Map<String, String> atlases, boolean assetObjects) {
         this.version = version;
         this.paths = Collections.unmodifiableSet(new HashSet<>(paths));
         this.atlases = Collections.unmodifiableMap(new TreeMap<>(atlases));
+        this.assetObjects = assetObjects;
+    }
+
+    /**
+     * @return {@code true} if the index includes the asset index objects, so a missing
+     *         {@code assets/minecraft/sounds/...} file is really missing
+     */
+    public boolean hasAssetObjects() {
+        return assetObjects;
+    }
+
+    /**
+     * @param objectKeys the keys of the version asset index's {@code objects}
+     *                   ({@code minecraft/sounds/ambient/cave/cave1.ogg}, ...)
+     * @return this index plus those under {@code minecraft/}, as {@code assets/minecraft/...}
+     */
+    public VanillaAssetIndex withAssetObjects(Set<String> objectKeys) {
+        Set<String> all = new HashSet<>(paths);
+        for (String key : objectKeys) {
+            if (key.startsWith("minecraft/")) all.add("assets/" + key);
+        }
+        return new VanillaAssetIndex(version, all, atlases, true);
+    }
+
+    /** Reads the {@code objects} keys of a version asset index JSON. */
+    public static Set<String> assetObjectKeys(InputStream json) throws IOException {
+        try {
+            JsonElement root = JsonParser.parseReader(new InputStreamReader(json, StandardCharsets.UTF_8));
+            JsonElement objects = root.isJsonObject() ? root.getAsJsonObject().get("objects") : null;
+            if (objects == null || !objects.isJsonObject()) throw new IOException("the asset index has no objects");
+            return new TreeSet<>(objects.getAsJsonObject().keySet());
+        } catch (com.google.gson.JsonParseException e) {
+            throw new IOException("invalid asset index JSON", e);
+        }
     }
 
     /** @return the Minecraft version the index was built for */
@@ -107,6 +152,7 @@ public final class VanillaAssetIndex {
         Writer w = new OutputStreamWriter(out, StandardCharsets.UTF_8);
         w.write(HEADER + "\n");
         w.write("@version " + version + "\n");
+        if (assetObjects) w.write(OBJECTS_LINE + "\n");
         for (Map.Entry<String, String> a : atlases.entrySet()) {
             // Compact JSON so the definition fits one line.
             w.write("@atlas " + a.getKey() + " " + JsonParser.parseString(a.getValue()) + "\n");
@@ -125,10 +171,13 @@ public final class VanillaAssetIndex {
         String version = null;
         Set<String> paths = new HashSet<>();
         Map<String, String> atlases = new TreeMap<>();
+        boolean objects = false;
         String line;
         while ((line = r.readLine()) != null) {
             if (line.isEmpty()) continue;
-            if (line.startsWith("@version ")) {
+            if (line.equals(OBJECTS_LINE)) {
+                objects = true;
+            } else if (line.startsWith("@version ")) {
                 version = line.substring("@version ".length());
             } else if (line.startsWith("@atlas ")) {
                 String rest = line.substring("@atlas ".length());
@@ -139,6 +188,6 @@ public final class VanillaAssetIndex {
             }
         }
         if (version == null || paths.isEmpty()) throw new IOException("truncated vanilla asset index");
-        return new VanillaAssetIndex(version, paths, atlases);
+        return new VanillaAssetIndex(version, paths, atlases, objects);
     }
 }

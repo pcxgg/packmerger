@@ -37,6 +37,11 @@ import java.util.zip.ZipFile;
  *       to a file neither the pack nor (with the vanilla asset index) the client has.
  *       Without the index, references into {@code minecraft} that the pack does not ship
  *       are assumed vanilla.</li>
+ *   <li><b>missing-sound</b>: a sound file named in a {@code sounds.json} event that neither
+ *       the pack nor (with the vanilla asset index, which includes the launcher's sound
+ *       objects) the client has. References to other events ({@code "type": "event"}) are
+ *       not checked. Without the index's sound list, {@code minecraft} sounds are assumed
+ *       vanilla.</li>
  *   <li><b>atlas-gap</b>: a model texture that exists but is in no source of the block
  *       or item atlas, so it renders as the missing texture. Vanilla atlas sources come
  *       from the index; without it only the {@code block/} and {@code item/} directories
@@ -56,6 +61,7 @@ public final class PackLinter {
         INVALID_PATH("invalid-path"),
         MISSING_MODEL("missing-model"),
         MISSING_TEXTURE("missing-texture"),
+        MISSING_SOUND("missing-sound"),
         ATLAS_GAP("atlas-gap"),
         OVERSIZED_TEXTURE("oversized-texture");
 
@@ -161,6 +167,9 @@ public final class PackLinter {
             notes.add("no vanilla asset index: references into minecraft: that the pack does not ship are "
                     + "assumed vanilla, and the atlas check assumes the block/ and item/ directories "
                     + "(validation.vanilla-assets)");
+        } else if (!vanilla.hasAssetObjects()) {
+            notes.add("the vanilla asset index has no sound list: minecraft: sounds the pack does not ship are "
+                    + "assumed vanilla");
         }
 
         Set<String> overlays = OutputOptimizer.overlayDirectories(json);
@@ -192,6 +201,8 @@ public final class PackLinter {
                     lintItemDefinition(path, parsed, present, findings);
                 } else if (root.matches("assets/[^/]+/font/.+\\.json")) {
                     lintFont(path, parsed, present, findings);
+                } else if (root.matches("assets/[^/]+/sounds\\.json")) {
+                    lintSounds(path, parsed, present, findings);
                 }
             } catch (RuntimeException unexpectedShape) {
                 // A field of an unexpected type: what was found before it is kept.
@@ -258,6 +269,41 @@ public final class PackLinter {
         if (present.contains(file) || present.contains(file.toLowerCase())) return false;
         if (!namespace.equals("minecraft")) return true;
         return vanilla != null && !vanilla.contains(file);
+    }
+
+    /**
+     * Checks the sound files of a {@code sounds.json}: each event's {@code sounds} entries
+     * name {@code <ns>:<path>}, the file {@code assets/<ns>/sounds/<path>.ogg}.
+     */
+    private void lintSounds(String path, JsonElement parsed, Set<String> present, List<Finding> findings) {
+        if (!parsed.isJsonObject()) return;
+        for (Map.Entry<String, JsonElement> event : parsed.getAsJsonObject().entrySet()) {
+            if (!event.getValue().isJsonObject()) continue;
+            JsonElement sounds = event.getValue().getAsJsonObject().get("sounds");
+            if (sounds == null || !sounds.isJsonArray()) continue;
+            for (JsonElement sound : sounds.getAsJsonArray()) {
+                String name = null;
+                if (sound.isJsonPrimitive()) {
+                    name = sound.getAsString();
+                } else if (sound.isJsonObject()) {
+                    JsonObject o = sound.getAsJsonObject();
+                    JsonElement type = o.get("type");
+                    if (type != null && type.isJsonPrimitive() && type.getAsString().equals("event")) continue;
+                    JsonElement n = o.get("name");
+                    if (n != null && n.isJsonPrimitive()) name = n.getAsString();
+                }
+                if (name == null || name.isEmpty()) continue;
+                String[] id = id(name);
+                String file = "assets/" + id[0] + "/sounds/" + id[1] + ".ogg";
+                if (present.contains(file) || present.contains(file.toLowerCase())) continue;
+                boolean knownMissing = !id[0].equals("minecraft")
+                        || (vanilla != null && vanilla.hasAssetObjects() && !vanilla.contains(file));
+                if (knownMissing) {
+                    findings.add(new Finding(Category.MISSING_SOUND, path, "event " + event.getKey()
+                            + " references missing sound " + name));
+                }
+            }
+        }
     }
 
     private void checkModelRef(String from, String ref, Set<String> present, List<Finding> findings) {
