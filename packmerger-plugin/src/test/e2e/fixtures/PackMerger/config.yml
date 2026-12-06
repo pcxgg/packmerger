@@ -3,7 +3,9 @@
 # the internet (update check, remote packs, plugin-pack discovery) is off.
 # plugin-packs.spec.ts flips the "# e2e:" marked lines to exercise discovery
 # against the fake plugin output in plugins/PmE2EFake/.
-config-version: 6
+# Every key added since config-version 6 is listed with its default (or off), so
+# the fixture states what the e2e server runs with.
+config-version: 11
 server-name: "e2e"
 priority:
   - "overlay-pack"
@@ -48,6 +50,14 @@ merge:
     strip-junk-files: true
     compression-level: 6
     size-warning-mb: 100
+    minify-json: false
+    prune-orphans: false
+    store-precompressed: false
+  limits:
+    max-entry-size-mb: 128
+    max-total-size-mb: 1024
+    max-entries: 200000
+    max-remote-download-mb: 512
   hot-reload:
     enabled: true
     debounce-seconds: 1
@@ -66,6 +76,7 @@ distribution:
   required: false
   prompt-message: ""
   use-add-resource-pack: false
+  # configuration-phase is left out (default: off): smoke.spec.ts inserts it.
   # 3 s, so a freshly connected bot has its resourcePack listener attached first.
   join-delay-ticks: 60
   enforce-required:
@@ -75,6 +86,7 @@ distribution:
     max-attempts: 3
     delay-ticks: 40
   skip-bedrock-players: true
+  variants: {}
   on-new-pack:
     action: "notify"
     notify-message: "<yellow>[PackMerger]</yellow> <gray>A new resource pack is available. Rejoin or use F3+T to reload.</gray>"
@@ -94,7 +106,15 @@ validation:
   fail-on-warnings: false
   detect-orphans: true
   orphan-report-limit: 20
+  # Off: it would download the client jar from Mojang.
+  vanilla-assets:
+    enabled: false
+  lint:
+    max-texture-size: 1024
 # debug so per-player resource-pack status lines reach the server log.
 log-level: "debug"
+notifications:
+  discord:
+    enabled: false
 update-check:
   enabled: false
