@@ -1,13 +1,30 @@
 version: 2
 updates:
   # Gradle dependencies (resolved from gradle/libs.versions.toml + build.gradle).
-  # This is what proposes the deferred major bumps (MinIO 9.x, JUnit 6.x) as
-  # separate PRs that the CI workflow validates before merge.
   - package-ecosystem: gradle
     directory: "/"
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    ignore:
+      # Deliberately old: the plugin compiles against the oldest supported server API (1.21.4),
+      # so the one jar loads on Paper, Folia and Spigot 1.21.4 through 26.3; see
+      # gradle/libs.versions.toml. A bump would compile against a newer API and break that.
+      - dependency-name: "io.papermc.paper:paper-api"
+      - dependency-name: "org.spigotmc:spigot-api"
+      # Same rule for the proxy: compiled against Velocity 3.4, the oldest supported proxy.
+      # velocity-api 4.x is Java 25 bytecode on Adventure 5 and would not load on Velocity 3.x.
+      - dependency-name: "com.velocitypowered:velocity-api"
+      # Adventure: the shared code compiles against Paper 1.21.4's Adventure, and the copy
+      # bundled for Spigot stays on 4.x (5.x is a different API generation; it must load on
+      # every supported server). Paper and Folia use the server's own Adventure.
+      - dependency-name: "net.kyori:adventure-api"
+      - dependency-name: "net.kyori:adventure-text-serializer-legacy"
+      - dependency-name: "net.kyori:adventure-platform-bukkit"
+      - dependency-name: "net.kyori:adventure-platform-api"
+      - dependency-name: "net.kyori:adventure-text-minimessage"
+      - dependency-name: "net.kyori:adventure-*"
+        update-types: ["version-update:semver-major"]
     groups:
       # Keep routine patch/minor bumps in one PR to cut review noise.
       minor-and-patch:

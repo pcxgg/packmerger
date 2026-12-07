@@ -15,10 +15,14 @@ paper = "1.21.4-R0.1-20250925.065901-231"
 # Spigot API of the oldest supported release: the build fails if it uses a Paper-only API.
 # Final timestamped build of 1.21.4-R0.1-SNAPSHOT from hub.spigotmc.org: immutable.
 spigot = "1.21.4-R0.1-20250325.160956-56"
-# Adventure as Paper 1.21.4 ships it: the shared code compiles against this.
+# Adventure as Paper 1.21.4 ships it: the shared code compiles against this. Held back on
+# purpose like paper-api (compiling against a newer Adventure could bind methods 1.21.4 lacks).
 adventure = "4.20.0"
 # Spigot has no Adventure: the jar bundles adventure-platform-bukkit and MiniMessage (and
 # their Adventure closure) for Spigot only; the loader adds them on Spigot, never on Paper.
+# Held on 4.x (5.x is a different API generation). 4.4.1 is the newest platform-bukkit;
+# MiniMessage stays on the adventure-api version that platform was built on (4.21.0), the
+# same as the other PCX plugins.
 adventure-platform = "4.4.1"
 adventure-spigot = "4.21.0"
 # MinIO 9.x is a major API rewrite (io.minio.http.Method -> io.minio.Http.Method);
@@ -27,6 +31,9 @@ minio = "9.0.4"
 gson = "2.15.0"
 junit = "6.1.3"
 bstats = "3.2.1"
+# Held back on purpose: compile against the OLDEST supported proxy (Velocity 3.4). 3.5.x is
+# not needed, and velocity-api 4.x is Java 25 bytecode built on Adventure 5, so a jar compiled
+# against it would not load on Velocity 3.x.
 velocity = "3.4.0"
 bungeecord = "1.21-R0.4"
 shadow = "9.6.1"
