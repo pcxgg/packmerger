@@ -8,10 +8,13 @@
 # links on both (a jar compiled against 26.3 binds Adventure-5-only descriptors such as
 # TextComponent.Builder.build() and throws NoSuchMethodError on older servers).
 # Test on the newest (plugwright e2e on 26.3) and smoke on 1.21.x.
-paper = "1.21.4-R0.1-SNAPSHOT"
+# Paper only published 1.21.4 as -SNAPSHOT, so this is its final timestamped build
+# (repo.papermc.io): a unique, immutable snapshot version, not a floating one.
+paper = "1.21.4-R0.1-20250925.065901-231"
 # Shared plugin code (everything outside the Paper platform layer) compiles against the
 # Spigot API of the oldest supported release: the build fails if it uses a Paper-only API.
-spigot = "1.21.4-R0.1-SNAPSHOT"
+# Final timestamped build of 1.21.4-R0.1-SNAPSHOT from hub.spigotmc.org: immutable.
+spigot = "1.21.4-R0.1-20250325.160956-56"
 # Adventure as Paper 1.21.4 ships it: the shared code compiles against this.
 adventure = "4.20.0"
 # Spigot has no Adventure: the jar bundles adventure-platform-bukkit and MiniMessage (and
