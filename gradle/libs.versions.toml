@@ -21,7 +21,7 @@ adventure-spigot = "4.21.0"
 # MinIO 9.x is a major API rewrite (io.minio.http.Method -> io.minio.Http.Method);
 # S3UploadProvider was migrated for it. The runtime S3 upload path is not CI-verified.
 minio = "9.0.4"
-gson = "2.14.0"
+gson = "2.15.0"
 junit = "6.1.0"
 bstats = "3.2.1"
 velocity = "3.4.0"
