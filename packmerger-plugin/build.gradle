@@ -160,6 +160,8 @@ tasks.named('compileJava') {
 
 tasks.named('test') {
     useJUnitPlatform()
+    // RuntimeDependenciesTest checks the generated download list against the catalog's MinIO.
+    systemProperty 'packmerger.test.minioVersion', libs.versions.minio.get()
 }
 
 // Adventure for Spigot, as nested jars plus an index (name + base64 SHA-256 per line)

@@ -32,6 +32,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Folia: the `notify` on-new-pack broadcast and the admin hosting alert check permissions and send messages on each player's own region instead of an upload thread.
 - Bedrock conversion reads the merged pack's entries from the zip as it needs them (item definitions, their models and textures) instead of loading the whole pack into memory first.
 - Hot reload: running out of OS file-watch handles (Linux inotify limits) is logged as a warning that names the sysctl settings, not as an error with a stack trace.
+- Dependency updates: the S3 provider downloads MinIO 9.0.4 and its current libraries (OkHttp 5.5.1, Jackson 2.21.8, Guava 33.7.2, Bouncy Castle 1.86 and others), each checked against its SHA-256 as before.
 
 ### Fixed
 - `/pm apply @a` (and any selector matching several players) failed on Paper and Folia with "Only one player is allowed": the Brigadier argument accepted a single player. It now takes several, as Spigot already did; `/pm preview` still requires exactly one.
