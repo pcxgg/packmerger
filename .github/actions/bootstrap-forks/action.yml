@@ -27,7 +27,7 @@ runs:
 
     - name: Restore fork artifacts
       id: cache
-      uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: |
           ~/.m2/repository/io/github/drownek
@@ -38,7 +38,7 @@ runs:
     # a JDK 17 has to be installed for Gradle's toolchain detection to find.
     - name: Set up JDK 17 for the plugwright toolchain
       if: steps.cache.outputs.cache-hit != 'true'
-      uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+      uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
       with:
         distribution: temurin
         java-version: 17
