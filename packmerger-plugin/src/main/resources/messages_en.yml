@@ -74,6 +74,8 @@ status.bedrock-on: "<gray>Bedrock: <white>last conversion {last}; Geyser folder:
 status.delivery: "<gray>Delivery: <white>{state}</white></gray>"
 status.proxy: "<gray>Proxy link: <white>{state}</white></gray>"
 status.logging: "<gray>Logging: <white>{level}</white> (verbose {verbose}; /pm verbose on|off)</gray>"
+# {state}: on or off (service.enabled and at least one of updates, announcements, compatibility).
+status.service: "<gray>PCX service: <white>{state}</white></gray>"
 
 # Verbose
 verbose.state: "<gray>Verbose logging is <white>{state}</white> (log-level: {level}).</gray>"
@@ -109,3 +111,19 @@ merge.complete-no-upload: "<green>Merge complete!</green> <gray>Auto-upload is d
 merge.failed: "<red>Merge failed: {error}</red>"
 merge.optimized: "<gray>Output optimisation: <white>{detail}</white></gray>"
 merge.packs-rejected: "<red>{count} pack(s) were left out of the merge: {packs}.</red> <gray>The console says why (unreadable, or over a merge.limits cap).</gray>"
+
+# PCX service (api.pcx.sh)
+# Sent on join to players with packmerger.service. {latest}: the newer release, {version}: the
+# running one, {url}: where to download it.
+update-available: "<gold>PackMerger <white>{latest}</white> is available; this server runs {version}. <gray>{url}"
+# An announcement from the PackMerger author, on join to players with packmerger.service.
+# {text}: the announcement (in English), {url}: where to read more.
+service-announcement: "<gold>PackMerger news:</gold> <white>{text}</white> <gray>{url}"
+service-announcement-critical: "<red><bold>PackMerger warning:</bold></red> <white>{text}</white> <gray>{url}"
+# This Minecraft version needs a newer release. {version}: the running one, {minecraft}: the
+# server's Minecraft version, {required}: the first release that supports it, {url}.
+service-incompatible: "<red>PackMerger {version} does not support Minecraft {minecraft}; {required} or newer does. <gray>{url}"
+# The running version has a known problem. {version}, {reason}, {fixed}: the release with the
+# fix, {url}: the documentation.
+service-unsafe: "<red>PackMerger {version} has a known problem: {reason}. Update to {fixed}. <gray>{url}"
+service-unsafe-unfixed: "<red>PackMerger {version} has a known problem: {reason}. There is no fix yet. <gray>{url}"

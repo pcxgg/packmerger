@@ -132,6 +132,33 @@ class ServiceClientTest {
     }
 
     @Test
+    void anUnreachableServiceIsOneDebugLineThatDoesNotLookLikeAFault() throws Exception {
+        List<String> lines = new CopyOnWriteArrayList<>();
+        PluginLog log = new PluginLog() {
+            @Override
+            public void info(String message) {
+                lines.add("INFO " + message);
+            }
+
+            @Override
+            public void warn(String message) {
+                lines.add("WARN " + message);
+            }
+
+            @Override
+            public void debug(String message) {
+                lines.add("DEBUG " + message);
+            }
+        };
+        try (ServiceClient offline = new ServiceClient(log, "http://127.0.0.1:1", "1.0.0")) {
+            assertTrue(await(offline.fetch()).isEmpty());
+        }
+        assertEquals(1, lines.size(), lines.toString());
+        assertTrue(lines.get(0).startsWith("DEBUG PCX service unreachable"), lines.toString());
+        assertTrue(!lines.get(0).contains("Exception"), "the e2e console checks look for Exception: " + lines);
+    }
+
+    @Test
     void aTranslationIsCheckedAgainstItsSha256() throws Exception {
         String yaml = "no-permission: \"<red>Keine Berechtigung.\"\n";
         body.set(yaml);

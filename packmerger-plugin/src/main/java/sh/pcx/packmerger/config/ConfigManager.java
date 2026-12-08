@@ -38,7 +38,7 @@ public class ConfigManager {
      * so {@link #load()} can surface a one-line notice on older configs (we never
      * rewrite the file, since it carries operator comments).
      */
-    private static final int CURRENT_CONFIG_VERSION = 11;
+    private static final int CURRENT_CONFIG_VERSION = ConfigMigration.CURRENT;
 
     /** Default kick message for {@code distribution.enforce-required}. */
     static final String DEFAULT_KICK_MESSAGE =
@@ -339,14 +339,14 @@ public class ConfigManager {
     private String logLevel;
 
     // -------------------------------------------------------------------------
-    // Update check
+    // Language and the PCX service
     // -------------------------------------------------------------------------
 
-    /** Whether to poll versions.json on plugin enable to surface newer releases. */
-    private boolean updateCheckEnabled;
+    /** The messages language: {@code en} or the code of a {@code messages_<code>.yml}. */
+    private volatile String language = "en";
 
-    /** URL of the versions.json manifest; defaults to the PackMerger repo. */
-    private String updateCheckUrl;
+    /** The {@code service:} section (api.pcx.sh). */
+    private volatile ServiceSettings serviceSettings = ServiceSettings.DEFAULTS;
 
     /**
      * Creates a new configuration manager bound to the given plugin instance.
@@ -365,6 +365,7 @@ public class ConfigManager {
      */
     public void load() {
         plugin.saveDefaultConfig();
+        migrate();
         plugin.reloadConfig();
         FileConfiguration config = plugin.getConfig();
 
@@ -667,10 +668,40 @@ public class ConfigManager {
         // Logging
         logLevel = config.getString("log-level", "info");
 
-        // Update check
-        updateCheckEnabled = config.getBoolean("update-check.enabled", true);
-        updateCheckUrl = config.getString("update-check.url",
-                "https://raw.githubusercontent.com/pcxgg/packmerger/master/versions.json");
+        // Language and the PCX service
+        language = readLanguage(config.getString("language", "en"));
+        serviceSettings = ServiceSettings.read(config);
+    }
+
+    /** {@code language:}, lowercase; a value that is not a language code is English. */
+    private String readLanguage(String value) {
+        String code = value == null ? "en" : value.strip().toLowerCase(java.util.Locale.ROOT);
+        if (!sh.pcx.packmerger.pcxapi.ServiceClient.LANGUAGE_CODE.matcher(code).matches()) {
+            plugin.getLogger().log(Level.WARNING, "language: '" + value
+                    + "' is not a language code (such as en or pt_br); using en.");
+            return "en";
+        }
+        return code;
+    }
+
+    /**
+     * Moves keys of an older config.yml to where this version reads them ({@link ConfigMigration}),
+     * keeping a backup. A failure is logged and the file is read as it is.
+     */
+    private void migrate() {
+        java.nio.file.Path file = new java.io.File(plugin.getDataFolder(), "config.yml").toPath();
+        try (java.io.InputStream in = plugin.getLoader().getResource("config.yml")) {
+            String bundled = in == null ? "" : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            ConfigMigration.Result result = ConfigMigration.migrate(file, bundled);
+            if (result.migrated()) {
+                plugin.getLogger().info("config.yml was updated for this version; the old file is kept as "
+                        + result.backup() + ".");
+                result.notes().forEach(note -> plugin.getLogger().info("config.yml: " + note));
+            }
+        } catch (java.io.IOException | RuntimeException e) {
+            plugin.getLogger().log(Level.WARNING, "config.yml could not be updated for this version ("
+                    + e.getMessage() + "); it is read as it is.");
+        }
     }
 
     /**
@@ -1095,14 +1126,14 @@ public class ConfigManager {
     public String getLogLevel() { return logLevel; }
 
     // -------------------------------------------------------------------------
-    // Getters — Update check
+    // Getters — language and the PCX service
     // -------------------------------------------------------------------------
 
-    /** @return {@code true} (default) if the plugin should poll for newer releases on enable */
-    public boolean isUpdateCheckEnabled() { return updateCheckEnabled; }
+    /** @return the messages language: {@code en} or the code of a {@code messages_<code>.yml}. Any thread. */
+    public String getLanguage() { return language; }
 
-    /** @return URL of the versions.json manifest to query */
-    public String getUpdateCheckUrl() { return updateCheckUrl; }
+    /** @return the {@code service:} section (api.pcx.sh). Any thread. */
+    public ServiceSettings getServiceSettings() { return serviceSettings; }
 
     // -------------------------------------------------------------------------
     // Inner types

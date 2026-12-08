@@ -264,7 +264,12 @@ public final class ServiceClient implements AutoCloseable {
         while (cause instanceof CompletionException && cause.getCause() != null) {
             cause = cause.getCause();
         }
-        return cause.getMessage() == null ? cause.getClass().getSimpleName() : cause.getMessage();
+        if (cause.getMessage() != null) {
+            return cause.getMessage();
+        }
+        // A refused connection has no message; say it in words, so a console filter looking for
+        // "Exception" does not mistake an offline service for a fault.
+        return cause instanceof java.net.ConnectException ? "connection refused" : cause.getClass().getSimpleName();
     }
 
     /** Lowercase hex SHA-256 of {@code bytes}. */

@@ -71,16 +71,6 @@ public class PlayerJoinListener implements Listener {
     public void onPlayerJoin(PlayerJoinEvent event) {
         Player player = event.getPlayer();
 
-        // Notify admins about available PackMerger updates. Runs before the
-        // distribution short-circuit so this fires even if pack distribution
-        // is disabled on the server.
-        if (plugin.getUpdateChecker() != null && player.hasPermission("packmerger.admin")) {
-            String msg = plugin.getUpdateChecker().updateMessageOrNull();
-            if (msg != null) {
-                plugin.send(player, net.kyori.adventure.text.Component.text(msg));
-            }
-        }
-
         // Tell admins when players probably can't download the pack (non-routable
         // self-host URL, failed reachability verification, or a fallback in use).
         // Sent a few seconds after join so it isn't buried under join/MOTD messages.

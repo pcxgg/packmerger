@@ -11,6 +11,11 @@ permissions:
   packmerger.admin:
     description: Access to all PackMerger commands
     default: op
+    children:
+      packmerger.service: true
+  packmerger.service:
+    description: Told on join about a newer PackMerger release, announcements and known problems (PCX service)
+    default: op
   packmerger.notify:
     description: Receive notifications when a new resource pack is available
     default: true

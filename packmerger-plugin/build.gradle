@@ -162,6 +162,8 @@ tasks.named('test') {
     useJUnitPlatform()
     // RuntimeDependenciesTest checks the generated download list against the catalog's MinIO.
     systemProperty 'packmerger.test.minioVersion', libs.versions.minio.get()
+    // Keeps the PCX service client off the network: nothing listens on port 1.
+    systemProperty 'packmerger.service.url', 'http://127.0.0.1:1'
 }
 
 // Adventure for Spigot, as nested jars plus an index (name + base64 SHA-256 per line)

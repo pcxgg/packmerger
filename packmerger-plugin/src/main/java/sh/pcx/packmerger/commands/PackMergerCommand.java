@@ -480,6 +480,8 @@ public class PackMergerCommand {
         boolean verbose = "debug".equalsIgnoreCase(plugin.getConfigManager().getLogLevel());
         plugin.send(sender, msg.getMessage("status.logging",
                 "level", plugin.getConfigManager().getLogLevel(), "verbose", verbose ? "on" : "off"));
+        plugin.send(sender, msg.getMessage("status.service",
+                "state", plugin.getConfigManager().getServiceSettings().checks() ? "on" : "off"));
 
         return 1;
     }

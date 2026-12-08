@@ -1,12 +1,15 @@
 # PackMerger config for the plugwright E2E server. Staged into
 # plugins/PackMerger/config.yml before every run. Everything that would reach
-# the internet (update check, remote packs, plugin-pack discovery) is off.
+# the internet (remote packs, plugin-pack discovery) is off; the PCX service
+# client is on but pointed at 127.0.0.1 by -Dpackmerger.service.url (build.gradle),
+# where service.spec.ts runs its stand-in.
 # plugin-packs.spec.ts flips the "# e2e:" marked lines to exercise discovery
 # against the fake plugin output in plugins/PmE2EFake/.
 # Every key added since config-version 6 is listed with its default (or off), so
 # the fixture states what the e2e server runs with.
-config-version: 11
+config-version: 12
 server-name: "e2e"
+language: "en"
 priority:
   - "overlay-pack"
   - "base-pack"
@@ -116,5 +119,11 @@ log-level: "debug"
 notifications:
   discord:
     enabled: false
-update-check:
-  enabled: false
+service:
+  enabled: true
+  updates: true
+  announcements: true
+  compatibility: true
+  changelog: true
+  languages: true
+  reports: true

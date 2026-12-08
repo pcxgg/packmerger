@@ -11,7 +11,7 @@
 # startup if this is older than the plugin expects, so you know to review the
 # latest config.yml for newly added options. Missing keys always fall back to
 # safe defaults, so upgrades never break — this is purely informational.
-config-version: 11
+config-version: 12
 
 # =============================================================================
 # Server Identity
@@ -25,6 +25,12 @@ config-version: 11
 # Valid values: any string, or "" for auto-detection
 # Default: "" (auto-detect from server.properties)
 server-name: ""
+
+# Language of the messages. English uses messages_en.yml; another language uses
+# messages_<language>.yml in this folder. A translation can be downloaded with
+# /pm language download <code>. Messages missing from a translation are shown in English.
+# ADDED in config-version 12.
+language: "en"
 
 # =============================================================================
 # Pack Priority
@@ -1155,17 +1161,30 @@ notifications:
 #      publish: ":package: **{server}**: published pack `{sha1}` through {provider}."
 
 # =============================================================================
-# Update Check
+# PCX Service
 # =============================================================================
 
-# PackMerger polls a small versions.json file in the GitHub repo on enable to
-# see if a newer release is available. Results are logged to the console and
-# admins see a one-line chat notice on join. No auto-download; everything is
-# advisory.
-#
-# This is an outbound request to raw.githubusercontent.com (GitHub), which sees
-# your server's IP address; nothing else is sent. Disable this if your server
-# doesn't have outbound internet or you don't want the startup HTTP call.
-update-check:
+# The PCX service (api.pcx.sh), which tells PackMerger about new releases and known
+# problems. At start-up and every six hours PackMerger asks it one question: what is new for
+# PackMerger. Nothing about this server is sent, nothing is downloaded or installed on its
+# own, and when the service cannot be reached nothing changes. What it says is logged in the
+# console, and players with the packmerger.service permission are told when they join.
+# More: https://docs.pcx.sh/packmerger/ (ADDED in config-version 12; replaces update-check)
+service:
+  # Off: PackMerger never contacts the service (the commands below say so).
   enabled: true
-  url: "https://raw.githubusercontent.com/pcxgg/packmerger/master/versions.json"
+  # Tell admins about a newer release.
+  updates: true
+  # Show the author's announcements (each one once; urgent ones on every start).
+  announcements: true
+  # Warn when this Minecraft version needs a newer PackMerger, or this version has a known
+  # problem.
+  compatibility: true
+  # /pm changelog: the recent releases.
+  changelog: true
+  # /pm language download <code>: get a translation of the messages.
+  languages: true
+  # /pm report [notes]: send the last error, your config with passwords, addresses and
+  # links stripped, and your notes. You see everything first, and nothing is sent until you
+  # confirm with /pm report confirm.
+  reports: true
