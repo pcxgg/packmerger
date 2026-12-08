@@ -331,6 +331,14 @@ def spigotHttpPort = (findProperty('e2eSpigotHttpPort') ?: '28586') as int
 def spigotVersion = (findProperty('e2eSpigotVersion') ?: '26.3').toString()
 plugwright {
     testsDir.set(file('src/test/e2e'))
+    // The test kit (plugwright 3.2.0-pcx.1). A line at ERROR (or SEVERE), or a stack trace, that
+    // names PackMerger (its plugin name, or a frame in its package) fails the test that was
+    // running, naming its step; other plugins' and the server's own errors do not count. A test
+    // that provokes one on purpose allows exactly that line ({ allowErrors: [...] }).
+    errorWatcher {
+        packages.add('sh.pcx.packmerger')
+        plugins.add('PackMerger')
+    }
     environments { envs ->
         envs.create('local', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
             // Paper 26.3 (protocol 777). The published mineflayer stack stops at 26.1; the
@@ -342,6 +350,10 @@ plugwright {
             spec.rconPort.set(e2eRconPort)
             spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(e2eServicePort)])
             spec.writeFiles { files -> stageE2eFiles(files, e2ePort, e2eHttpPort, e2eMergeDelay, e2eServicePort) }
+            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
+            // room for the load run's bots.
+            spec.installKitHelper.set(true)
+            spec.maxPlayers.set(40)
         }
         envs.create('paper1214', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
             spec.minecraftVersion.set(paperSmokeVersion)
@@ -351,11 +363,18 @@ plugwright {
             spec.rconPort.set(smokeRconPort)
             spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
             spec.writeFiles { files -> stageE2eFiles(files, smokePort, smokeHttpPort, 0, 1) }
+            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
+            // room for the load run's bots.
+            spec.installKitHelper.set(true)
+            spec.maxPlayers.set(40)
         }
         // plugwright only downloads Paper: stageFoliaServer puts a Folia jar (and the
         // version marker plugwright checks) into the run directory first, so the
         // provisioner keeps it instead of downloading Paper.
         envs.create('folia', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
+            // Staged by this build, but the platform still says what it is: server.platform in
+            // the specs reads it.
+            spec.platform.set('folia')
             spec.minecraftVersion.set(foliaVersion)
             spec.includeInMatrix.set(false)
             spec.acceptEula.set(true)
@@ -364,9 +383,14 @@ plugwright {
             spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.folia', 'cache', 'libraries'])
             spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, 0, 1) }
+            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
+            // room for the load run's bots.
+            spec.installKitHelper.set(true)
+            spec.maxPlayers.set(40)
         }
         // Spigot, staged the same way by stageSpigotServer.
         envs.create('spigot', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
+            spec.platform.set('spigot')
             spec.minecraftVersion.set(spigotVersion)
             spec.includeInMatrix.set(false)
             spec.acceptEula.set(true)
@@ -376,6 +400,10 @@ plugwright {
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.spigot', 'cache', 'libraries',
                                            'bundler'])
             spec.writeFiles { files -> stageE2eFiles(files, spigotPort, spigotHttpPort, 0, 1) }
+            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
+            // room for the load run's bots.
+            spec.installKitHelper.set(true)
+            spec.maxPlayers.set(40)
         }
     }
 }
