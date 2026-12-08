@@ -90,6 +90,42 @@ class ConfigMigrationTest {
                 Files.readString(file), "every other line, comment and quote is kept as it was");
     }
 
+    /**
+     * The config.yml released with 1.3.0 (from tag v1.3.0; config-version 6), as an admin edited
+     * it: every value it had is still there after the update, except update-check, which became
+     * service, and the backup is the file as it was, named after version 6 (as the README says).
+     */
+    @Test
+    void theReleased130ConfigKeepsEveryValueAndIsBackedUpAsVersion6() throws Exception {
+        String released;
+        try (InputStream in = getClass().getClassLoader().getResourceAsStream("migration/config-1.3.0.yml")) {
+            assertNotNull(in, "migration/config-1.3.0.yml");
+            released = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        String old = released.replace("server-name: \"\"", "server-name: \"lobby\"  # my own comment")
+                .replace("update-check:\n  enabled: true", "update-check:\n  enabled: false");
+        Path file = write(old);
+        YamlConfiguration before = read(file);
+        assertEquals(6, before.getInt("config-version"));
+
+        ConfigMigration.Result result = ConfigMigration.migrate(file, bundled());
+
+        assertEquals("config.v6-backup.yml", result.backup());
+        assertEquals(old, Files.readString(folder.resolve("config.v6-backup.yml")));
+        String migrated = Files.readString(file);
+        assertTrue(migrated.contains("server-name: \"lobby\"  # my own comment"), "the admin's comment stays");
+        YamlConfiguration after = read(file);
+        assertEquals(ConfigMigration.CURRENT, after.getInt("config-version"));
+        assertFalse(after.getBoolean("service.enabled"), "update-check.enabled: false carried over");
+        assertFalse(after.contains("update-check"));
+        for (String key : before.getKeys(true)) {
+            if (key.equals("config-version") || key.startsWith("update-check") || before.isConfigurationSection(key)) {
+                continue;
+            }
+            assertEquals(before.get(key), after.get(key), key);
+        }
+    }
+
     /** The end of the 1.3.x bundled config.yml. */
     private static final String OLD_SECTION = """
             # =============================================================================

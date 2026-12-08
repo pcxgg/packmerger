@@ -175,7 +175,7 @@ would additionally have to build the fork's runner next to the checkout as above
 3. Upload `packmerger-plugin-x.y.z.jar` to SpigotMC and paste `spigot-update-x.y.z.bbcode` as the update post.
 4. Last, once the download exists, announce the release on the PCX service from the pcx-api checkout: `node scripts/pcx.mjs release packmerger x.y.z --url <SpigotMC updates page> --notes "<one sentence for admins>" --change "<changelog line>" ...`, then check `curl https://api.pcx.sh/v1/plugins/packmerger`. Running servers show the update notice within about six hours.
 
-`spigot-resource.bbcode` is the SpigotMC resource page. SpigotMC runs XenForo 1.4, whose BBCode is limited: only `[B] [I] [U] [S] [COLOR] [SIZE] [FONT] [URL] [IMG] [LIST] [LIST=1] [*] [CODE] [QUOTE] [SPOILER] [CENTER] [LEFT] [RIGHT] [INDENT]` render. There are no tables, headings, `[ICODE]`, `[HR]` or Markdown, so section headings are centred coloured text, inline code is `[FONT=Courier New]`, and `[CODE]` blocks go inside `[SPOILER]`s rather than lists.
+`spigot-resource.bbcode` is the SpigotMC resource page. SpigotMC runs XenForo 1.4, whose BBCode is limited: only `[B] [I] [U] [S] [COLOR] [SIZE] [FONT] [URL] [IMG] [LIST] [LIST=1] [*] [CODE] [QUOTE] [SPOILER] [CENTER] [LEFT] [RIGHT] [INDENT]` render. There are no tables, headings, `[ICODE]`, `[HR]` or Markdown, so section headings are `[SIZE=5][B]` text, and command lists and config excerpts are `[CODE]` blocks outside lists.
 
 ## Configuration
 
@@ -365,7 +365,7 @@ service:
 
 At start-up and every six hours PackMerger asks the PCX service (`api.pcx.sh`) what is new for PackMerger, in the background. The request carries nothing about your server but the PackMerger version. What it says is logged in the console and told on join to players with `packmerger.service`; it never changes anything on its own, and when the service cannot be reached PackMerger works exactly the same. Each part has a switch under `service:` in `config.yml`; `/pm reload` applies them at once, so switching `updates`, `announcements` or `compatibility` on asks the service right away, and switching all three off stops the six-hourly check. `/pm report [notes]` puts the last error PackMerger logged, `config.yml` with passwords, keys, addresses and links stripped, and your notes into `report-preview.txt` and shows a summary; nothing is sent until you run `/pm report confirm` within five minutes, and you get a private link to the report, kept for 30 days.
 
-A `config.yml` of an older version (1.3.x or earlier) is updated on the first start (or on `/pm reload`), keeping every other line and comment: the old `update-check` section becomes `service` (`update-check.enabled: false` becomes `service.enabled: false`), `config-version` is set to the current one, and the previous file is kept as `config.v<version>-backup.yml` (`config.v11-backup.yml` for 1.3.x). Options the file does not list use their defaults. A `config.yml` that is not valid YAML is never updated or overwritten, and PackMerger does not fall back to the defaults: every `config.yml` that loads is kept as `config.last-good.yml`, and when the file cannot be read at start-up PackMerger runs with those last working settings and says so in the console, naming the file, the line and the column of the problem. Fix the file and run `/pm reload`. A `/pm reload` of a broken file changes nothing and tells you why; commands that save a setting (`/pm verbose`, `/pm priority`, `/pm profile switch`) refuse until it is fixed. Without an earlier copy (the first start), PackMerger runs on the defaults with nothing done on its own: no automatic merge, upload or file watching, and no PCX service request, until the file is fixed and `/pm reload` is run. A single value that cannot be used still falls back to its default with a console line.
+A `config.yml` of an older version (1.3.x or earlier) is updated on the first start (or on `/pm reload`), keeping every other line and comment: the old `update-check` section becomes `service` (`update-check.enabled: false` becomes `service.enabled: false`), `config-version` is set to the current one, and the previous file is kept as `config.v<version>-backup.yml` (`config.v6-backup.yml` for 1.3.0). Options the file does not list use their defaults. A `config.yml` that is not valid YAML is never updated or overwritten, and PackMerger does not fall back to the defaults: every `config.yml` that loads is kept as `config.last-good.yml`, and when the file cannot be read at start-up PackMerger runs with those last working settings and says so in the console, naming the file, the line and the column of the problem. Fix the file and run `/pm reload`. A `/pm reload` of a broken file changes nothing and tells you why; commands that save a setting (`/pm verbose`, `/pm priority`, `/pm profile switch`) refuse until it is fixed. Without an earlier copy (the first start), PackMerger runs on the defaults with nothing done on its own: no automatic merge, upload or file watching, and no PCX service request, until the file is fixed and `/pm reload` is run. A single value that cannot be used still falls back to its default with a console line.
 
 ### Logging
 
@@ -891,17 +891,17 @@ When enabled, a background thread watches the `packs/` folder for file system ev
 - **"Missing texture"** — a model references a texture path that doesn't exist in the merged pack. The texture may be in a pack that was excluded or not added
 - **"Missing model"** — a blockstate references a model that doesn't exist. Same cause as missing textures
 - `minecraft:` references are only checked with `validation.vanilla-assets.enabled: true` (an index of the client jar, downloaded once per Minecraft version from Mojang); without it they are assumed to be vanilla. `/pm lint` runs the wider checks (atlas gaps, font collisions, invalid names, oversized textures)
-- Validation warnings don't prevent the pack from being sent — they indicate potential visual issues in-game
+- Validation warnings don't prevent the pack from being sent (unless `validation.fail-on-warnings: true`) — they indicate potential visual issues in-game
 
 ### Players still see the old pack after a merge — was there a rollback?
 
-PackMerger writes new merges to `<output>.new.zip` first and
-only promotes to the real output file if validation passes. If the new merge
+PackMerger writes new merges to `<output>.new` (e.g. `merged-pack.zip.new`) first and
+only promotes it to the real output file if validation passes. If the new merge
 produces validation errors and `validation.rollback-on-errors: true` (the
 default), the previous pack stays live and `PackValidationFailedEvent` fires
 with `rolledBack=true`.
 
-- Check the console for `[VALIDATION]` + `rolled back` entries
+- Check the console for `Validation produced ... Rolling back — the previous merged pack remains live.`
 - Fix the validation errors in the offending pack and `/pm reload`
 - To ship despite errors (not recommended), set `validation.rollback-on-errors: false`
 - First-run case: if no previous pack exists yet, the broken pack ships anyway
