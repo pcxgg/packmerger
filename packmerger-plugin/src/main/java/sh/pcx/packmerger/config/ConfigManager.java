@@ -355,7 +355,30 @@ public class ConfigManager {
      * @param plugin the owning PackMergerBootstrap plugin
      */
     public ConfigManager(PackMergerBootstrap plugin) {
+        this(plugin, null);
+    }
+
+    private ConfigManager(PackMergerBootstrap plugin, java.util.function.Consumer<String> problems) {
         this.plugin = plugin;
+        this.problems = problems;
+    }
+
+    /**
+     * Where warnings and errors go instead of the console, or null for the console: the settings
+     * read without a plugin (see {@link #read}).
+     */
+    private final java.util.function.Consumer<String> problems;
+
+    /**
+     * Reads the settings from {@code yaml} the way {@link #load()} does, with no plugin: every
+     * warning goes to {@code problems}. For tests; {@code yaml} carries the bundled config.yml as
+     * its defaults, as at load.
+     */
+    static ConfigManager read(org.bukkit.configuration.file.YamlConfiguration yaml,
+                              java.util.function.Consumer<String> problems) {
+        ConfigManager manager = new ConfigManager(null, java.util.Objects.requireNonNull(problems));
+        manager.apply(new ConfigFiles.Loaded(yaml, ConfigFiles.Source.CONFIG, null));
+        return manager;
     }
 
     /**
@@ -435,6 +458,12 @@ public class ConfigManager {
     private void apply(ConfigFiles.Loaded loaded) {
         source = loaded.source();
         FileConfiguration config = loaded.yaml();
+
+        // A value of the wrong kind (a word where a number belongs) would quietly become the
+        // default below; say so, naming the key.
+        for (String problem : ConfigShape.problems(config.getDefaults(), config)) {
+            warn(loaded.source().fileName() + ": " + problem);
+        }
 
         // Surface configs written for an older plugin version. Missing keys
         // silently fall back to defaults below; this makes that explicit instead
@@ -793,6 +822,7 @@ public class ConfigManager {
      * the server's logger is only used before it exists.
      */
     private void info(String message) {
+        if (problems != null) return;
         sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
         if (log != null) {
             log.info(message);
@@ -802,6 +832,10 @@ public class ConfigManager {
     }
 
     private void warn(String message) {
+        if (problems != null) {
+            problems.accept(message);
+            return;
+        }
         sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
         if (log != null) {
             log.warning(message);
@@ -811,6 +845,10 @@ public class ConfigManager {
     }
 
     private void error(String message) {
+        if (problems != null) {
+            problems.accept(message);
+            return;
+        }
         sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
         if (log != null) {
             log.error(message);
@@ -820,6 +858,10 @@ public class ConfigManager {
     }
 
     private void warn(String message, Throwable thrown) {
+        if (problems != null) {
+            problems.accept(message);
+            return;
+        }
         sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
         if (log != null) {
             log.warning(message, thrown);
