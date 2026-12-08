@@ -63,4 +63,14 @@ class VersionsTest {
         assertEquals("1.21.1", Versions.minecraftOf("1.21.1"));
         assertEquals("", Versions.minecraftOf(null));
     }
+
+    @Test
+    void minecraftOfReadsPaper26AndOlderBukkitVersions() {
+        assertEquals("26.3", Versions.minecraftOf("26.3.build.273-stable"));
+        assertEquals("26.1.2", Versions.minecraftOf("26.1.2.build.40-stable"));
+        assertEquals("1.21.4", Versions.minecraftOf("1.21.4-R0.1-SNAPSHOT"));
+        assertEquals("26.3", Versions.minecraftOf("26.3"));
+        assertEquals("", Versions.minecraftOf(null));
+        assertEquals("unknown", Versions.minecraftOf("unknown-build"));
+    }
 }

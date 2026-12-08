@@ -13,6 +13,8 @@ public final class Versions {
 
     private static final Pattern COMPARATOR = Pattern.compile("(>=|<=|>|<|=)?(\\S+)");
     private static final Pattern NUMERIC = Pattern.compile("[0-9]+(\\.[0-9]+)*");
+    private static final java.util.regex.Pattern LEADING_NUMBERS =
+            java.util.regex.Pattern.compile("^\\d+(?:\\.\\d+)*");
 
     private Versions() {
     }
@@ -108,10 +110,19 @@ public final class Versions {
         return compare(minecraft, k) == 0 || minecraft.startsWith(k + ".");
     }
 
-    /** {@code text} without the {@code -R0.1-SNAPSHOT} style suffix Bukkit adds: {@code 26.3}. */
+    /**
+     * The Minecraft version inside a Bukkit version: {@code 26.3} from {@code 26.3.build.273-stable}
+     * (Paper 26.x) and {@code 1.21.4} from {@code 1.21.4-R0.1-SNAPSHOT}.
+     */
     public static String minecraftOf(String bukkitVersion) {
         if (bukkitVersion == null) {
             return "";
+        }
+        // The leading run of numbers: Paper 26.x answers "26.3.build.273-stable", Spigot and older
+        // Paper "1.21.4-R0.1-SNAPSHOT". Anything else is cut at the first dash, as before.
+        java.util.regex.Matcher numbers = LEADING_NUMBERS.matcher(bukkitVersion);
+        if (numbers.find()) {
+            return numbers.group();
         }
         int dash = bukkitVersion.indexOf('-');
         return dash < 0 ? bukkitVersion : bukkitVersion.substring(0, dash);
