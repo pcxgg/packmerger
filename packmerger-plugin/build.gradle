@@ -404,3 +404,9 @@ tasks.matching { it.name == 'plugwrightProvisionSpigot' }.configureEach { depend
 tasks.matching { it.name in ['plugwrightTestPaper1214', 'plugwrightTestFolia', 'plugwrightTestSpigot'] }.configureEach {
     testFiles.set('smoke')
 }
+
+// The shaded jar holds PackMerger's own classes (the plugin, the Bedrock converter, the shared
+// proxy contract) and bStats, relocated. Adventure is not shaded (Paper's own; on Spigot the
+// loader adds the bundled jars from META-INF/packmerger/spigot-libs/ at runtime), so the
+// net.kyori references are the real package on purpose.
+rootProject.verifyShadedJar(project, [relocated: ['org/bstats']])

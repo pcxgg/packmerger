@@ -45,3 +45,6 @@ tasks.withType(JavaCompile).configureEach {
     // BungeeCord still runs on Java 17 in many networks.
     options.release = 17
 }
+
+// Only PackMerger's own classes (this module and packmerger-common); nothing is relocated.
+rootProject.verifyShadedJar(project, [:])

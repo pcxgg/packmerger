@@ -59,3 +59,6 @@ tasks.withType(JavaCompile).configureEach {
     // Velocity 3.4 runs on Java 21; a Java 25 class file would not load there.
     options.release = 21
 }
+
+// Only PackMerger's own classes (this module and packmerger-common); nothing is relocated.
+rootProject.verifyShadedJar(project, [:])
