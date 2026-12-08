@@ -12,6 +12,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -225,9 +226,14 @@ class ConfigMigrationTest {
         Path current = write("config-version: 12\nservice:\n  enabled: false\n");
         assertFalse(ConfigMigration.migrate(current, bundled()).migrated());
         assertEquals("config-version: 12\nservice:\n  enabled: false\n", Files.readString(current));
+        assertNull(ConfigMigration.migrate(current, bundled()).unreadable());
 
         Path broken = write("config-version: 11\nupdate-check: [unclosed\n");
-        assertFalse(ConfigMigration.migrate(broken, bundled()).migrated());
+        ConfigMigration.Result unreadable = ConfigMigration.migrate(broken, bundled());
+        assertFalse(unreadable.migrated());
+        assertNotNull(unreadable.unreadable(), "the parse problem is returned");
+        assertTrue(unreadable.unreadable().contains("line 3"), unreadable.unreadable());
+        assertFalse(unreadable.unreadable().contains("\n"), "one line");
 
         assertFalse(ConfigMigration.migrate(folder.resolve("absent.yml"), bundled()).migrated());
         try (var files = Files.list(folder)) {

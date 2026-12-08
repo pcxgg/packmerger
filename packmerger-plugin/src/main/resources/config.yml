@@ -8,9 +8,9 @@
 # =============================================================================
 
 # Config schema version. Do not edit by hand. A config.yml of an older version
-# is updated on start-up: moved keys are rewritten, every other line and comment
-# stays, and the previous file is kept as config.v<version>-backup.yml. Options
-# the file does not list use their defaults.
+# is updated on start-up and on /pm reload: moved keys are rewritten, every other
+# line and comment stays, and the previous file is kept as
+# config.v<version>-backup.yml. Options the file does not list use their defaults.
 config-version: 12
 
 # =============================================================================

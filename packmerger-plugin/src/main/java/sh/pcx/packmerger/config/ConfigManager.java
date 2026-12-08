@@ -696,17 +696,24 @@ public class ConfigManager {
         } catch (java.io.IOException e) {
             bundled = "";
         }
-        migrate(file, bundled, this::info, this::warn);
+        migrate(file, bundled, this::info, this::warn, this::warn);
     }
 
     /**
-     * {@link ConfigMigration#migrate}, telling the console what was done. A failure is passed to
-     * {@code failed} with its exception, so {@code /pm report} can include it.
+     * {@link ConfigMigration#migrate}, telling the console what was done. A file that does not parse
+     * is one {@code warning} line naming the problem, since it could not be checked. A failure is
+     * passed to {@code failed} with its exception, so {@code /pm report} can include it.
      */
     static void migrate(java.nio.file.Path file, String bundled, java.util.function.Consumer<String> info,
+                        java.util.function.Consumer<String> warning,
                         java.util.function.BiConsumer<String, Throwable> failed) {
         try {
             ConfigMigration.Result result = ConfigMigration.migrate(file, bundled);
+            if (result.unreadable() != null) {
+                warning.accept(file.getFileName() + " is not valid YAML (" + result.unreadable()
+                        + "), so it was not checked for an older config-version and its settings cannot be "
+                        + "read; fix the file and run /pm reload.");
+            }
             if (result.migrated()) {
                 info.accept("config.yml was updated for this version; the old file is kept as "
                         + result.backup() + ".");

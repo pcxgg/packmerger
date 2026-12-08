@@ -22,8 +22,8 @@ import java.util.regex.Pattern;
  * {@code -backup-1}, {@code -backup-2}, ...), and the new file is written to a temporary file and
  * moved into place. The steps edit the text line by line, so every comment and value the admin
  * wrote elsewhere stays exactly as it was; a section that is added is copied, with its comments,
- * from the bundled config.yml. A file that does not parse is left alone (the plugin reports it as
- * before).
+ * from the bundled config.yml. A file that does not parse is left alone; {@link Result#unreadable}
+ * then says why, so the console can name the problem.
  *
  * <p>Steps:</p>
  * <ul>
@@ -45,8 +45,17 @@ public final class ConfigMigration {
     /** The version this class migrates to. */
     public static final int CURRENT = 12;
 
-    /** What was done: nothing when {@code backup} is null. */
-    public record Result(String backup, List<String> notes) {
+    /**
+     * What was done: nothing when {@code backup} is null.
+     *
+     * @param unreadable why the file could not be parsed (with the line and column when known), so
+     *                   it was not checked; null when it parsed or does not exist
+     */
+    public record Result(String backup, List<String> notes, String unreadable) {
+
+        public Result(String backup, List<String> notes) {
+            this(backup, notes, null);
+        }
 
         public boolean migrated() {
             return backup != null;
@@ -76,9 +85,11 @@ public final class ConfigMigration {
             return NOTHING;
         }
         String original = Files.readString(configFile, StandardCharsets.UTF_8);
-        YamlConfiguration yaml = parse(original);
-        if (yaml == null) {
-            return NOTHING;
+        YamlConfiguration yaml = new YamlConfiguration();
+        try {
+            yaml.loadFromString(original);
+        } catch (InvalidConfigurationException e) {
+            return new Result(null, List.of(), describe(e));
         }
         int version = yaml.getInt("config-version", 0);
         if (version >= CURRENT) {
@@ -275,6 +286,22 @@ public final class ConfigMigration {
         } catch (InvalidConfigurationException e) {
             return null;
         }
+    }
+
+    /**
+     * One line for a YAML problem: SnakeYAML's description with the line and column it points at,
+     * else the first line of the message.
+     */
+    static String describe(InvalidConfigurationException e) {
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof org.yaml.snakeyaml.error.MarkedYAMLException marked && marked.getProblem() != null) {
+                org.yaml.snakeyaml.error.Mark mark = marked.getProblemMark();
+                return marked.getProblem() + (mark == null ? ""
+                        : " at line " + (mark.getLine() + 1) + ", column " + (mark.getColumn() + 1));
+            }
+        }
+        String message = e.getMessage() == null ? e.toString() : e.getMessage();
+        return message.lines().map(String::strip).filter(line -> !line.isEmpty()).findFirst().orElse(message);
     }
 
     private static String backupName(Path folder, int version) {
