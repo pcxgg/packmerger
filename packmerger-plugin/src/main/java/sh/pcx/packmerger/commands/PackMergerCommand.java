@@ -80,9 +80,26 @@ public class PackMergerCommand {
         return (key, placeholders) -> plugin.send(sender, plugin.getMessageManager().getMessage(key, placeholders));
     }
 
-    /** Who prepared a report: a player's UUID, or "console" for everyone else. */
-    private static String requester(CommandSender sender) {
-        return sender instanceof Player player ? player.getUniqueId().toString() : "console";
+    /**
+     * Who prepared a report, so only the same sender can confirm it: a player's UUID, "console"
+     * for the server console, "rcon" for RCON, a command block's position, or the kind and name
+     * of any other sender.
+     */
+    static String requester(CommandSender sender) {
+        if (sender instanceof Player player) {
+            return player.getUniqueId().toString();
+        }
+        if (sender instanceof org.bukkit.command.RemoteConsoleCommandSender) {
+            return "rcon";
+        }
+        if (sender instanceof org.bukkit.command.ConsoleCommandSender) {
+            return "console";
+        }
+        if (sender instanceof org.bukkit.command.BlockCommandSender block) {
+            org.bukkit.block.Block at = block.getBlock();
+            return "block:" + at.getWorld().getName() + "," + at.getX() + "," + at.getY() + "," + at.getZ();
+        }
+        return "other:" + sender.getClass().getName() + ":" + sender.getName();
     }
 
     /**
