@@ -231,10 +231,15 @@ tasks.withType(JavaCompile).configureEach {
 // drives it with mineflayer bots. Specs live in src/test/e2e; run with
 // ./gradlew :packmerger-plugin:plugwrightTest (reports in build/reports/plugwright/).
 // Ports are overridable so several checkouts (git worktrees) can run the suite at once:
-//   ./gradlew :packmerger-plugin:plugwrightTest -Pe2ePort=25580 -Pe2eRconPort=25590 -Pe2eHttpPort=25581
+//   ./gradlew :packmerger-plugin:plugwrightTest -Pe2ePort=25580 -Pe2eRconPort=25590 -Pe2eHttpPort=25581 -Pe2eServicePort=25582
 def e2ePort = (findProperty('e2ePort') ?: '25567') as int
 def e2eRconPort = (findProperty('e2eRconPort') ?: '25577') as int
 def e2eHttpPort = (findProperty('e2eHttpPort') ?: '28567') as int
+// The PCX service client of the e2e servers never reaches api.pcx.sh: the 'local' server asks
+// 127.0.0.1:<e2eServicePort>, where service.spec.ts runs a stand-in while it needs one and nothing
+// listens otherwise; the smoke servers ask port 1, where nothing ever listens.
+def e2eServicePort = (findProperty('e2eServicePort') ?: '28568') as int
+def serviceJvmArg = { int port -> "-Dpackmerger.service.url=http://127.0.0.1:${port}".toString() }
 def e2eFixtures = file('src/test/e2e/fixtures')
 // distribution.spec's first test joins a bot before the startup merge, which the fixture
 // delays by 30 s (plugin-packs.merge-delay-seconds; startup to "Done" alone can take 20 s on a busy machine). Filtered runs that don't include that
@@ -245,7 +250,7 @@ def e2eMergeDelay = (e2eTestNames == null && (e2eTestFiles == null || e2eTestFil
 // Stages fixtures/** (PackMerger config.yml + fixture packs, bStats opt-out) into
 // plugins/ before every server start. The self-host port in the staged config.yml
 // follows httpPort, and the specs read it from e2e-ports.json.
-def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay ->
+def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay, int servicePort ->
     fileTree(e2eFixtures).visit { details ->
         if (!details.directory) {
             if (details.relativePath.pathString == 'PackMerger/config.yml') {
@@ -261,7 +266,7 @@ def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay ->
     files.file('plugins/PmApiTest.jar', e2eApiTestJar.get().archiveFile.get().asFile)
     files.file('plugins/FakeItemsAdder.jar', e2eFakeItemsAdderJar.get().archiveFile.get().asFile)
     files.file('plugins/PackMerger/e2e-ports.json',
-        groovy.json.JsonOutput.toJson([httpPort: httpPort, serverPort: serverPort]))
+        groovy.json.JsonOutput.toJson([httpPort: httpPort, serverPort: serverPort, servicePort: servicePort]))
 }
 // Smoke environments, run on demand and not part of the plugwrightTest matrix; each runs
 // only smoke.spec.ts:
@@ -295,8 +300,8 @@ plugwright {
             spec.acceptEula.set(true)
             spec.port.set(e2ePort)
             spec.rconPort.set(e2eRconPort)
-            spec.jvmArgs.set(['-Xmx2G'])
-            spec.writeFiles { files -> stageE2eFiles(files, e2ePort, e2eHttpPort, e2eMergeDelay) }
+            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(e2eServicePort)])
+            spec.writeFiles { files -> stageE2eFiles(files, e2ePort, e2eHttpPort, e2eMergeDelay, e2eServicePort) }
         }
         envs.create('paper1214', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
             spec.minecraftVersion.set(paperSmokeVersion)
@@ -304,8 +309,8 @@ plugwright {
             spec.acceptEula.set(true)
             spec.port.set(smokePort)
             spec.rconPort.set(smokeRconPort)
-            spec.jvmArgs.set(['-Xmx2G'])
-            spec.writeFiles { files -> stageE2eFiles(files, smokePort, smokeHttpPort, 0) }
+            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            spec.writeFiles { files -> stageE2eFiles(files, smokePort, smokeHttpPort, 0, 1) }
         }
         // plugwright only downloads Paper: stageFoliaServer puts a Folia jar (and the
         // version marker plugwright checks) into the run directory first, so the
@@ -316,9 +321,9 @@ plugwright {
             spec.acceptEula.set(true)
             spec.port.set(foliaPort)
             spec.rconPort.set(foliaRconPort)
-            spec.jvmArgs.set(['-Xmx2G'])
+            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.folia', 'cache', 'libraries'])
-            spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, 0) }
+            spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, 0, 1) }
         }
         // Spigot, staged the same way by stageSpigotServer.
         envs.create('spigot', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
@@ -327,10 +332,10 @@ plugwright {
             spec.acceptEula.set(true)
             spec.port.set(spigotPort)
             spec.rconPort.set(spigotRconPort)
-            spec.jvmArgs.set(['-Xmx2G'])
+            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.spigot', 'cache', 'libraries',
                                            'bundler'])
-            spec.writeFiles { files -> stageE2eFiles(files, spigotPort, spigotHttpPort, 0) }
+            spec.writeFiles { files -> stageE2eFiles(files, spigotPort, spigotHttpPort, 0, 1) }
         }
     }
 }

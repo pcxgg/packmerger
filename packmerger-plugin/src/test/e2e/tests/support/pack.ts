@@ -9,8 +9,11 @@ export const RUN_DIR = fileURLToPath(new URL('../../../generated/local/run/', im
 export const PLUGIN_DIR = `${RUN_DIR}plugins/PackMerger/`;
 
 /** Ports the Gradle build staged for this run (see packmerger-plugin/build.gradle). */
-const PORTS: { httpPort: number; serverPort: number } = JSON.parse(readFileSync(`${PLUGIN_DIR}e2e-ports.json`, 'utf8'));
+const PORTS: { httpPort: number; serverPort: number; servicePort: number } =
+  JSON.parse(readFileSync(`${PLUGIN_DIR}e2e-ports.json`, 'utf8'));
 export const SELF_HOST_PORT: number = PORTS.httpPort;
+/** Where the server's PCX service client asks (-Dpackmerger.service.url); nothing listens unless a spec does. */
+export const SERVICE_PORT: number = PORTS.servicePort;
 /** URL PackMerger auto-builds for the self-host provider (empty server-ip -> localhost). */
 export const PACK_URL = `http://localhost:${SELF_HOST_PORT}/pack`;
 

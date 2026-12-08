@@ -8,7 +8,8 @@ by `./gradlew build` and by CI on every push/PR — see `.github/workflows/ci.ym
 
 Current coverage is strong for the **pure-logic layer**: every merge strategy,
 the JSON merger, orphan detection, the pack-format registry, profile/S3 config
-records, priority mutation, inspect rendering, update-version comparison, and the
+records, priority mutation, inspect rendering, the PCX service client (against a
+local HTTP server: every answer shape and failure), the config migration, and the
 remote-pack static helpers.
 
 ### Known gap — the orchestration layer
