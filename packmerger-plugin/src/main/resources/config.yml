@@ -150,10 +150,9 @@ remote-packs:
 #   mmoinventory        MMOInventory        downloaded from the author's published URL (*)
 #   realisticsurvival   RealisticSurvival   downloaded from the author's published URL (*)
 #
-# bettermodel, mythiccrucible and craftengine (added in 1.4) follow those plugins'
-# documented default output (BetterModel 1.x, MythicCrucible 5.x, CraftEngine
-# 0.0.x) and were not checked against a live install; set sources.<alias>.path
-# if your version writes elsewhere.
+# bettermodel, mythiccrucible and craftengine follow those plugins' documented
+# default output (BetterModel 1.x, MythicCrucible 5.x, CraftEngine 0.0.x); set
+# sources.<alias>.path if your version writes elsewhere.
 #
 # A [cluster] is a folder that holds several packs (folders or zips); they are
 # unioned into one staged pack (alphabetically first pack wins plain-file clashes,
@@ -903,7 +902,7 @@ distribution:
   # Default: "" (messages are not signed; requests from a Bungee proxy are refused)
   proxy-secret: ""
 
-  # Let the PackMerger proxy plugin (1.4+) deliver the pack while this server keeps
+  # Let the PackMerger proxy plugin deliver the pack while this server keeps
   # distribution.enabled: true as a fallback. When a player reaches this server, the
   # proxy tells it (signed with proxy-secret) which pack it delivers to that player.
   # If that is this server's pack (same SHA-1), this server does not send it again;

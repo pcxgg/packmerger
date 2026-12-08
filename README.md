@@ -94,7 +94,7 @@ For a proxy network, see [Proxy (Velocity / BungeeCord)](#proxy-velocity--bungee
 The shaded jar (with all dependencies bundled) is output to:
 
 ```
-packmerger-plugin/build/libs/packmerger-plugin-1.2.0.jar
+packmerger-plugin/build/libs/packmerger-plugin-<version>.jar
 ```
 
 Requires JDK 25 to compile (the bytecode targets Java 21).
@@ -451,9 +451,8 @@ Built-in adapters (reference the alias in `priority:` to set its precedence):
 | `realisticsurvival` | RealisticSurvival | download from the author's published link (see below) |
 
 The `bettermodel`, `mythiccrucible` and `craftengine` paths follow those plugins'
-documented default output (BetterModel 1.x, MythicCrucible 5.x, CraftEngine 0.0.x)
-and were not checked against a live install; set `path:` (below) if your version
-writes elsewhere.
+documented default output (BetterModel 1.x, MythicCrucible 5.x, CraftEngine 0.0.x);
+set `path:` (below) if your version writes elsewhere.
 
 How staging works:
 
@@ -571,8 +570,8 @@ matches the pin nothing is downloaded.
 
 Flip between whole pack compositions atomically — useful for seasonal events
 or A/B testing. When `active-profile` is set, its `priority` and
-`server-packs` sections shadow the root-level keys. Absent = backwards-
-compatible with pre-1.1.0 configs.
+`server-packs` sections shadow the root-level keys. Without it the root-level
+keys are used.
 
 ```yaml
 active-profile: "default"
@@ -700,7 +699,7 @@ PackMerger warns about this on startup. With `proxy-notify: true` the backend se
 pack under the proxy's pack id, so the second offer replaces the first in place and
 players never end up with two copies.
 
-**Handshake** (`distribution.proxy-handshake.enabled`, 1.4+, off by default). The proxy
+**Handshake** (`distribution.proxy-handshake.enabled`, off by default). The proxy
 does the delivering and the backend stays a fallback: when a player reaches a backend,
 the proxy offers the pack (Velocity) or asks the backend to send it (BungeeCord), then
 tells that backend, in a message signed with the shared secret, which pack it delivers
@@ -803,11 +802,6 @@ Events (in `sh.pcx.packmerger.api.events`; asynchronous except
 `PackUploadedEvent`, `PackUploadFailedEvent`, `PackValidationFailedEvent`,
 `PackSentToPlayerEvent`, `PackBedrockConvertedEvent`.
 
-> Before this release the API and events could not be used from other plugins:
-> PackMerger loads its code in an isolated classloader, so other plugins saw
-> different `PackMergerApi` and event classes (the cast in the old example failed,
-> and listeners never fired). The API package is now shared with other plugins.
-
 ### Per-Server Pack Output
 
 On a multi-server network, each backend server can have its own merged pack by defining `server-packs` entries in the config. Each server's `additional` packs are merged at lowest priority (below the global list), and `exclude` packs are skipped entirely. The output file is named `<server-name>-merged-pack.zip` to avoid conflicts.
@@ -825,7 +819,7 @@ When enabled, a background thread watches the `packs/` folder for file system ev
 - **Self-heal.** If a client reports `FAILED_DOWNLOAD` or `DISCARDED` for PackMerger's pack, it is sent again after `retry.delay-ticks`, at most `retry.max-attempts` times per session. `INVALID_URL` and `FAILED_RELOAD` are not retried; the console explains what to check instead. Status reports for other plugins' packs are ignored.
 - **Required packs.** `required: true` sets the client flag. With `enforce-required.enabled: true`, PackMerger also kicks players who decline, or whose download still fails after the retries.
 - **Bedrock players.** With Floodgate or Geyser installed, Bedrock players are not sent the Java pack (`skip-bedrock-players`).
-- **Configuration-phase delivery** (`configuration-phase.enabled`, off by default). On Paper and Folia 1.21.7 and newer the pack is offered while the client is still connecting, the way vanilla sends `server.properties`' pack, so players enter the world with it applied. The connection waits for the client's answer (up to `timeout-seconds`). A player who loaded it is not sent it again at join; one who declined a required pack is disconnected before joining when `enforce-required` is on. A failed or timed-out download, a pack published while the player was connecting, and every later send (new packs, `/pm apply`, retries) use the join-time path as before. On Spigot and older Paper the option logs a notice and the pack is sent at join; `/pm status` shows which path is in use (`Delivery: ...`). The smoke tests exercise it with a protocol-level client on Paper and Folia 1.21.11 and 26.3 (offered once before join, not again after); it has not been tried with a vanilla client.
+- **Configuration-phase delivery** (`configuration-phase.enabled`, off by default). On Paper and Folia 1.21.7 and newer the pack is offered while the client is still connecting, the way vanilla sends `server.properties`' pack, so players enter the world with it applied. The connection waits for the client's answer (up to `timeout-seconds`). A player who loaded it is not sent it again at join; one who declined a required pack is disconnected before joining when `enforce-required` is on. A failed or timed-out download, a pack published while the player was connecting, and every later send (new packs, `/pm apply`, retries) use the join-time path as before. On Spigot and older Paper the option logs a notice and the pack is sent at join; `/pm status` shows which path is in use (`Delivery: ...`).
 - **Per-client-version variants** (`variants`, off by default). For servers that let older or newer clients in through ViaVersion/ViaBackwards: each entry names a band of client protocol numbers and their pack format (`legacy: {protocols: "763", pack-format: 15}`; a range `"a-b"` when the protocols share a format). After every publish PackMerger decides per band: if the clients read overlays (format 18 / 1.20.2 and newer) and the merged pack declares their format, they get the merged pack and its overlays do the work; otherwise a zip of its own is built (the overlays meant for that format applied, `pack.mcmeta` declaring exactly it), stored in `output/.variants/` and uploaded next to the pack with its own SHA-1 and URL: self-host serves it at `<pack URL>?variant=<sha1>`, S3 under its content address (stable strategy: `<server>-merged-pack-<name>.zip`), Polymath under the id `<id>-<name>`. Players are sent the variant for their client's protocol, which this server reads from ViaVersion (without ViaVersion everyone gets the merged pack; `/pm status` says so). With `proxy-notify` the variants are relayed too, and the PackMerger proxy plugin picks one by the connection's protocol. S3 retention and the self-host snapshot pruning keep every published variant, presigned S3 URLs of variants are re-signed like the pack's, and a rollback keeps the previous pack together with its variants (the variants are rebuilt from the pack that is actually published). A variant that fails to build or upload is left out and its clients get the merged pack.
 
 ## Troubleshooting
@@ -862,7 +856,7 @@ When enabled, a background thread watches the `packs/` folder for file system ev
 
 ### Players still see the old pack after a merge — was there a rollback?
 
-Since 1.1.0, PackMerger writes new merges to `<output>.new.zip` first and
+PackMerger writes new merges to `<output>.new.zip` first and
 only promotes to the real output file if validation passes. If the new merge
 produces validation errors and `validation.rollback-on-errors: true` (the
 default), the previous pack stays live and `PackValidationFailedEvent` fires
@@ -876,7 +870,7 @@ with `rolledBack=true`.
 
 ### Orphan asset warnings are too noisy for my pack set
 
-Orphan detection (1.1.0+) scans the merged output for textures/sounds that no
+Orphan detection scans the merged output for textures/sounds that no
 JSON references. It can false-positive on packs that use regex (`filter`) atlas
 sources, which PackMerger doesn't expand.
 
@@ -885,7 +879,7 @@ sources, which PackMerger doesn't expand.
 
 ### `pack_format` mismatch warning on every merge
 
-The 1.1.0 validator compares the merged pack's `pack_format` to the running
+The validator compares the merged pack's `pack_format` to the running
 MC version. If you're stacking packs targeting a mix of versions, the output's
 value is whatever the highest-priority `pack.mcmeta` says.
 
