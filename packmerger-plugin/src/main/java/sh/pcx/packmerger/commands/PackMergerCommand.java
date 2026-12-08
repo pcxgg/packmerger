@@ -688,7 +688,7 @@ public class PackMergerCommand {
         }
 
         int count = Bukkit.getOnlinePlayers().size();
-        plugin.getDistributor().sendToAll(true);
+        plugin.getDistributor().applyToAll();
         plugin.send(sender, msg.getMessage("apply.sent-all",
                 "count", String.valueOf(count)));
         return 1;
@@ -720,7 +720,7 @@ public class PackMergerCommand {
             }
 
             for (Player player : players) {
-                plugin.getDistributor().sendPack(player, true);
+                plugin.getDistributor().applyPack(player);
                 plugin.send(sender, msg.getMessage("apply.sent-player",
                         "player", player.getName()));
             }

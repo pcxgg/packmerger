@@ -1,6 +1,8 @@
 import { expect, sleep, test } from '@plugwright/runner';
+import { readFileSync, writeFileSync } from 'node:fs';
 import {
-  PACK_URL, answerResourcePack, consoleCommand, downloadPack, nextResourcePackOffer, packUuidForServer,
+  PACK_URL, PLUGIN_DIR, answerResourcePack, consoleCommand, downloadPack, nextResourcePackOffer, offeredWithin,
+  packUuidForServer, serverLogMark,
 } from './support/pack.js';
 
 // distribution.join-delay-ticks is 60 in the fixture config, so the offer arrives ~3 s
@@ -60,6 +62,34 @@ test('/pm apply <player> force-sends the pack', async ({ player, server }) => {
   expect(resent.url).toBe(PACK_URL);
   // Same id: the client replaces PackMerger's pack instead of stacking a second copy.
   expect(resent.uuid).toBe(first.uuid);
+});
+
+test('/pm apply sends the pack while distribution.enabled is false', async ({ player: first, server, createPlayer, cleanup }) => {
+  const config = `${PLUGIN_DIR}config.yml`;
+  const original = readFileSync(config, 'utf8');
+  const enabled = /^  enabled: true$/m;
+  expect(original.slice(original.indexOf('\ndistribution:')).match(enabled)).toBeTruthy();
+  cleanup(async () => {
+    writeFileSync(config, original);
+    const mark = serverLogMark(server);
+    await consoleCommand(server, 'pm reload');
+    await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${PACK_URL}`, { since: mark, timeout: 20_000 });
+  });
+  await nextResourcePackOffer(first.bot);
+  const at = original.indexOf('\ndistribution:');
+  writeFileSync(config, original.slice(0, at) + original.slice(at).replace(enabled, '  enabled: false'));
+  const mark = serverLogMark(server);
+  await consoleCommand(server, 'pm reload');
+  await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${PACK_URL}`, { since: mark, timeout: 20_000 });
+
+  // No automatic send at join (join-delay-ticks is 60)...
+  const player = await createPlayer();
+  expect(await offeredWithin(player.bot, 6_000)).toBe('not offered');
+  // ...but the admin's send still goes out.
+  const applied = nextResourcePackOffer(player.bot);
+  expect(await consoleCommand(server, `pm apply ${player.username}`))
+    .toContain(`Force-sent resource pack to ${player.username}`);
+  expect((await applied).url).toBe(PACK_URL);
 });
 
 test('declining the pack is logged', async ({ player, server }) => {

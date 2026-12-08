@@ -328,13 +328,38 @@ public class PackDistributor {
      * when the first one goes live. Floodgate (Bedrock) players are skipped when
      * {@code distribution.skip-bedrock-players} is on.</p>
      *
+     * <p>Does nothing with {@code distribution.enabled: false}; {@link #applyPack} is
+     * the admin send that ignores it.</p>
+     *
      * @param player the player
      * @param forced {@code true} for sends an admin or a new-pack resend triggered
      *               (reported as {@link PackSentToPlayerEvent#bypassedCache()})
      */
     public void sendPack(Player player, boolean forced) {
+        send(player, forced, false);
+    }
+
+    /**
+     * {@code /pm apply}: sends the published pack to a player even with
+     * {@code distribution.enabled: false}, which only turns off the automatic sends.
+     *
+     * @param player the player
+     */
+    public void applyPack(Player player) {
+        send(player, true, true);
+    }
+
+    /**
+     * Whether a send goes ahead: automatic sends follow {@code distribution.enabled},
+     * an admin's {@code /pm apply} always does.
+     */
+    static boolean sendAllowed(boolean distributionEnabled, boolean adminApply) {
+        return distributionEnabled || adminApply;
+    }
+
+    private void send(Player player, boolean forced, boolean adminApply) {
         ConfigManager config = plugin.getConfigManager();
-        if (!config.isDistributionEnabled()) return;
+        if (!sendAllowed(config.isDistributionEnabled(), adminApply)) return;
         // Any send of the published pack replaces a preview the player was shown.
         previewing.remove(player.getUniqueId());
 
@@ -456,10 +481,10 @@ public class PackDistributor {
         plugin.scheduler().runForPlayer(player, () -> plugin.getPlatform().removeResourcePack(player, packId));
     }
 
-    /** Sends the published pack to every online player. */
-    public void sendToAll(boolean forced) {
+    /** {@code /pm apply} without a player: {@link #applyPack} for every online player. */
+    public void applyToAll() {
         for (Player player : Bukkit.getOnlinePlayers()) {
-            sendPack(player, forced);
+            applyPack(player);
         }
     }
 

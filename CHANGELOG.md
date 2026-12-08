@@ -37,6 +37,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 ### Fixed
 - `/pm apply @a` (and any selector matching several players) failed on Paper and Folia with "Only one player is allowed": the Brigadier argument accepted a single player. It now takes several, as Spigot already did; `/pm preview` still requires exactly one.
 - Remote packs with `refresh: "on-reload"` were not fetched at startup, and `on-startup` packs were fetched again on every `/pm reload`. `on-reload` packs are now fetched on startup and on reload, `on-startup` packs on startup only, as documented.
+- `/pm apply` sent nothing while `distribution.enabled` was false, yet replied that the pack was sent. It now sends the pack; `distribution.enabled: false` turns off only the automatic sends, as the config comment says.
 
 ## [1.3.1] - Unreleased
 
