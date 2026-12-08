@@ -408,7 +408,7 @@ All commands require `packmerger.admin` permission (default: op).
 | Permission | Default | Description |
 |---|---|---|
 | `packmerger.admin` | op | Access to all `/packmerger` commands |
-| `packmerger.notify` | true (all players) | Receive chat notifications when a new pack is available |
+| `packmerger.notify` | true (all players; included in `packmerger.admin`) | Receive chat notifications when a new pack is available |
 | `packmerger.service` | op (included in `packmerger.admin`) | Told on join about a newer PackMerger release, announcements and known problems |
 
 ## How It Works

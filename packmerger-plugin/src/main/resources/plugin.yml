@@ -13,6 +13,7 @@ permissions:
     default: op
     children:
       packmerger.service: true
+      packmerger.notify: true
   packmerger.service:
     description: Told on join about a newer PackMerger release, announcements and known problems (PCX service)
     default: op
