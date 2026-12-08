@@ -251,15 +251,17 @@ public class PackMergerBootstrap implements PackMergerApi {
     public void onEnable(JavaPlugin loader) {
         this.loader = loader;
         platform = Platforms.create(loader);
-        // Initialize config first — all other components depend on it
-        configManager = new ConfigManager(this);
-        configManager.load();
-
-        // Initialize the colored console logger after config is loaded
-        logger = new PluginLogger(this, configManager.getLogLevel());
+        // The console logger comes first, so what loading the config logs (a failed migration
+        // included) is remembered for /pm report; its level is set once the config is read.
+        logger = new PluginLogger(this, "info");
         // Remembers the last error for /pm report; sends nothing.
         errorReports = new sh.pcx.packmerger.service.ErrorReports(getDataFolder().toPath(), System::currentTimeMillis);
         logger.setErrorReports(errorReports);
+
+        // Initialize config first — all other components depend on it
+        configManager = new ConfigManager(this);
+        configManager.load();
+        logger.setLevel(configManager.getLogLevel());
 
         // Discord webhook notices (notifications.discord); posts run on the async scheduler.
         discord = sh.pcx.packmerger.notify.DiscordNotifier.http(task -> {

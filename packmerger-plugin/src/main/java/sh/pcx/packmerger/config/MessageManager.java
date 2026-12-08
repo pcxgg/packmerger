@@ -58,7 +58,7 @@ public class MessageManager {
         }
         File translated = new File(plugin.getDataFolder(), messagesFile(language));
         if (!translated.isFile()) {
-            plugin.getLogger().warning("language: there is no " + translated.getName() + "; using English. "
+            plugin.getPluginLogger().warning("language: there is no " + translated.getName() + "; using English. "
                     + "/pm language download " + language + " fetches it when a translation exists.");
             messages = english;
             return;

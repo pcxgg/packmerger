@@ -374,7 +374,7 @@ public class ConfigManager {
         // of invisible. (configs predating this field read as version 0.)
         int configVersion = config.getInt("config-version", 0);
         if (configVersion < CURRENT_CONFIG_VERSION) {
-            plugin.getLogger().log(Level.INFO,
+            info(
                     "config.yml reports version " + configVersion + " (current is " + CURRENT_CONFIG_VERSION
                             + "); any newly added keys are using their defaults. Review the latest "
                             + "config.yml from the releases page to pick up new options.");
@@ -432,7 +432,7 @@ public class ConfigManager {
             }
             // Sanity check: active-profile names a defined profile
             if (activeProfile != null && !profiles.containsKey(activeProfile)) {
-                plugin.getLogger().log(Level.WARNING,
+                warn(
                         "active-profile '" + activeProfile + "' is not defined under profiles: "
                                 + profiles.keySet() + ". Falling back to root-level priority.");
                 activeProfile = null;
@@ -465,7 +465,7 @@ public class ConfigManager {
         String rawModelPolicy = config.getString("merge.model-policy", ModelPolicy.WHOLE_FILE.configValue());
         ModelPolicy parsedModelPolicy = ModelPolicy.parse(rawModelPolicy);
         if (parsedModelPolicy == null) {
-            plugin.getLogger().log(Level.WARNING, "merge.model-policy '" + rawModelPolicy
+            warn("merge.model-policy '" + rawModelPolicy
                     + "' is not one of whole-file, deep; using whole-file.");
             parsedModelPolicy = ModelPolicy.WHOLE_FILE;
         }
@@ -498,7 +498,7 @@ public class ConfigManager {
         // Polymath settings
         polymathServer = config.getString("upload.polymath.server", "");
         polymathSecret = resolvePolymathSecret(config.getString("upload.polymath.secret", ""), System::getenv,
-                warning -> plugin.getLogger().log(Level.WARNING, warning));
+                warning -> warn(warning));
         polymathId = config.getString("upload.polymath.id", "");
 
         // S3-compatible upload settings
@@ -531,7 +531,7 @@ public class ConfigManager {
         if (!cacheNoticeLogged && config.isSet("distribution.cache")) {
             cacheNoticeLogged = true;
             // Removed in 1.3.0 (it kept rejoining players from getting the pack).
-            plugin.getLogger().log(Level.INFO, "distribution.cache is no longer used and can be removed "
+            info("distribution.cache is no longer used and can be removed "
                     + "from config.yml: the pack is now sent on every join, and the client's own "
                     + "SHA-1 cache already avoids re-downloading an unchanged pack.");
         }
@@ -541,7 +541,7 @@ public class ConfigManager {
         proxyNotify = config.getBoolean("distribution.proxy-notify", false);
         String rawProxySecret = config.getString("distribution.proxy-secret", "");
         for (String var : sh.pcx.packmerger.common.Secrets.missingVariables(rawProxySecret, System::getenv)) {
-            plugin.getLogger().log(Level.WARNING, "distribution.proxy-secret refers to environment variable "
+            warn("distribution.proxy-secret refers to environment variable "
                     + var + ", which is not set");
         }
         proxySecret = sh.pcx.packmerger.common.Secrets.resolve(rawProxySecret);
@@ -563,7 +563,7 @@ public class ConfigManager {
                 if (s == null) continue;
                 String url = s.getString("url", "");
                 if (url.isEmpty()) {
-                    plugin.getLogger().log(Level.WARNING,
+                    warn(
                             "remote-pack '" + alias + "' has no url — skipping");
                     continue;
                 }
@@ -586,7 +586,7 @@ public class ConfigManager {
                     sha256 = RemoteSpec.normalizeSha256(s.getString("sha256"));
                 } catch (IllegalArgumentException e) {
                     // A broken pin must not silently merge unverified content: skip the pack.
-                    plugin.getLogger().log(Level.WARNING,
+                    warn(
                             "remote-pack '" + alias + "': " + e.getMessage() + " — skipping this pack");
                     continue;
                 }
@@ -596,7 +596,7 @@ public class ConfigManager {
                     schedule = sh.pcx.packmerger.remote.RefreshSchedule.parse(s.getString("schedule"));
                 } catch (IllegalArgumentException e) {
                     // The pack itself is fine; only the scheduled re-fetch is off.
-                    plugin.getLogger().log(Level.WARNING,
+                    warn(
                             "remote-pack '" + alias + "': invalid schedule (" + e.getMessage()
                                     + "); it is only fetched by its refresh policy and /pm fetch");
                 }
@@ -643,7 +643,7 @@ public class ConfigManager {
         bedrockGeyserFolder = config.getString("bedrock.geyser-folder", "");
         bedrockDebug = config.getBoolean("bedrock.debug", false);
         bedrockConvert3d = config.getBoolean("bedrock.convert-3d", true);
-        java.util.function.Consumer<String> bedrockWarn = m -> plugin.getLogger().log(Level.WARNING, m);
+        java.util.function.Consumer<String> bedrockWarn = m -> warn(m);
         bedrockItemModelBaseItems = config.contains("bedrock.item-model-base-items")
                 ? BedrockItemModels.ids(config.get("bedrock.item-model-base-items"),
                         "bedrock.item-model-base-items", bedrockWarn)
@@ -677,7 +677,7 @@ public class ConfigManager {
     private String readLanguage(String value) {
         String code = value == null ? "en" : value.strip().toLowerCase(java.util.Locale.ROOT);
         if (!sh.pcx.packmerger.pcxapi.ServiceClient.LANGUAGE_CODE.matcher(code).matches()) {
-            plugin.getLogger().log(Level.WARNING, "language: '" + value
+            warn("language: '" + value
                     + "' is not a language code (such as en or pt_br); using en.");
             return "en";
         }
@@ -690,17 +690,62 @@ public class ConfigManager {
      */
     private void migrate() {
         java.nio.file.Path file = new java.io.File(plugin.getDataFolder(), "config.yml").toPath();
+        String bundled;
         try (java.io.InputStream in = plugin.getLoader().getResource("config.yml")) {
-            String bundled = in == null ? "" : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            bundled = in == null ? "" : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+        } catch (java.io.IOException e) {
+            bundled = "";
+        }
+        migrate(file, bundled, this::info, this::warn);
+    }
+
+    /**
+     * {@link ConfigMigration#migrate}, telling the console what was done. A failure is passed to
+     * {@code failed} with its exception, so {@code /pm report} can include it.
+     */
+    static void migrate(java.nio.file.Path file, String bundled, java.util.function.Consumer<String> info,
+                        java.util.function.BiConsumer<String, Throwable> failed) {
+        try {
             ConfigMigration.Result result = ConfigMigration.migrate(file, bundled);
             if (result.migrated()) {
-                plugin.getLogger().info("config.yml was updated for this version; the old file is kept as "
+                info.accept("config.yml was updated for this version; the old file is kept as "
                         + result.backup() + ".");
-                result.notes().forEach(note -> plugin.getLogger().info("config.yml: " + note));
+                result.notes().forEach(note -> info.accept("config.yml: " + note));
             }
         } catch (java.io.IOException | RuntimeException e) {
-            plugin.getLogger().log(Level.WARNING, "config.yml could not be updated for this version ("
-                    + e.getMessage() + "); it is read as it is.");
+            failed.accept("config.yml could not be updated for this version ("
+                    + e.getMessage() + "); it is read as it is.", e);
+        }
+    }
+
+    /**
+     * Console output goes through PackMerger's logger, which keeps errors for {@code /pm report};
+     * the server's logger is only used before it exists.
+     */
+    private void info(String message) {
+        sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
+        if (log != null) {
+            log.info(message);
+        } else {
+            plugin.getLogger().info(message);
+        }
+    }
+
+    private void warn(String message) {
+        sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
+        if (log != null) {
+            log.warning(message);
+        } else {
+            plugin.getLogger().warning(message);
+        }
+    }
+
+    private void warn(String message, Throwable thrown) {
+        sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
+        if (log != null) {
+            log.warning(message, thrown);
+        } else {
+            plugin.getLogger().log(Level.WARNING, message, thrown);
         }
     }
 
@@ -736,7 +781,7 @@ public class ConfigManager {
             String name = props.getProperty("server-name", "default");
             return name.isEmpty() ? "default" : name;
         } catch (IOException e) {
-            plugin.getLogger().warning("Could not read server.properties: " + e.getMessage());
+            warn("Could not read server.properties: " + e.getMessage());
             return "default";
         }
     }
@@ -1009,15 +1054,15 @@ public class ConfigManager {
         }
         String rawUrl = s.getString("webhook-url", "");
         for (String var : sh.pcx.packmerger.common.Secrets.missingVariables(rawUrl, System::getenv)) {
-            plugin.getLogger().log(Level.WARNING, "notifications.discord.webhook-url refers to environment variable "
+            warn("notifications.discord.webhook-url refers to environment variable "
                     + var + ", which is not set");
         }
         String url = sh.pcx.packmerger.common.Secrets.resolve(rawUrl);
         if (url == null) {
-            plugin.getLogger().log(Level.WARNING,
+            warn(
                     "notifications.discord is enabled but webhook-url is empty; no notifications are sent");
         } else if (!url.startsWith("https://")) {
-            plugin.getLogger().log(Level.WARNING,
+            warn(
                     "notifications.discord.webhook-url must be an https:// URL; no notifications are sent");
             url = null;
         }
@@ -1046,23 +1091,23 @@ public class ConfigManager {
         for (String name : section.getKeys(false)) {
             ConfigurationSection entry = section.getConfigurationSection(name);
             if (entry == null) {
-                plugin.getLogger().log(Level.WARNING, "distribution.variants." + name
+                warn("distribution.variants." + name
                         + " must be a section with 'protocols' and 'pack-format'; it is ignored");
                 continue;
             }
             try {
                 bands.add(VariantBand.parse(name, entry.getString("protocols", ""), entry.getInt("pack-format", 0)));
             } catch (IllegalArgumentException e) {
-                plugin.getLogger().log(Level.WARNING, "distribution.variants." + name + ": " + e.getMessage()
+                warn("distribution.variants." + name + ": " + e.getMessage()
                         + "; it is ignored");
             }
         }
         if (bands.size() > sh.pcx.packmerger.common.PackMessaging.MAX_VARIANTS) {
-            plugin.getLogger().log(Level.WARNING, "distribution.variants has " + bands.size() + " entries; only the "
+            warn("distribution.variants has " + bands.size() + " entries; only the "
                     + "first " + sh.pcx.packmerger.common.PackMessaging.MAX_VARIANTS + " are used");
             bands = new ArrayList<>(bands.subList(0, sh.pcx.packmerger.common.PackMessaging.MAX_VARIANTS));
         }
-        return VariantBand.withoutOverlaps(bands, w -> plugin.getLogger().log(Level.WARNING, w));
+        return VariantBand.withoutOverlaps(bands, w -> warn(w));
     }
 
     /**
