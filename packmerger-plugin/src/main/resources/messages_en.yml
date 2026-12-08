@@ -2,6 +2,9 @@
 # Uses MiniMessage formatting: https://docs.advntr.dev/minimessage/format.html
 # Placeholders use {name} syntax and are replaced before parsing.
 
+# A sender without packmerger.admin runs /packmerger (Spigot; on Paper and Folia the command is hidden from them).
+no-permission: "<red>You don't have permission to use this command.</red>"
+
 # Reload
 reload.starting: "<yellow>Reloading PackMerger...</yellow>"
 reload.complete: "<green>Configuration reloaded.</green> <gray>Re-merging...</gray>"

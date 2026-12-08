@@ -125,7 +125,7 @@ public final class SpigotPlatform implements Platform {
     @Override
     public void registerCommands(CommandSpec spec) {
         CommandMap map = commandMap();
-        command = new SpigotCommand(spec, this);
+        command = new SpigotCommand(spec, this::sendMessage);
         map.register(plugin.getName().toLowerCase(java.util.Locale.ROOT), command);
     }
 

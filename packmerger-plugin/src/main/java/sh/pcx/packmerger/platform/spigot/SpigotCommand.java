@@ -15,31 +15,32 @@ import sh.pcx.packmerger.platform.command.CommandSpec;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.BiConsumer;
 
 /** The command tree as one Bukkit command, parsed with {@link CommandParser}. */
 final class SpigotCommand extends Command {
 
     private final CommandSpec spec;
-    private final SpigotPlatform platform;
+    /** Sends a reply (the platform's {@code sendMessage}). */
+    private final BiConsumer<CommandSender, Component> send;
 
-    SpigotCommand(CommandSpec spec, SpigotPlatform platform) {
+    SpigotCommand(CommandSpec spec, BiConsumer<CommandSender, Component> send) {
         super(spec.name(), spec.description(), "/" + spec.name(), spec.aliases());
         this.spec = spec;
-        this.platform = platform;
+        this.send = send;
         setPermission(spec.permission());
     }
 
     @Override
     public boolean execute(CommandSender sender, String label, String[] args) {
         if (spec.permission() != null && !sender.hasPermission(spec.permission())) {
-            platform.sendMessage(sender, Component.text("You don't have permission to use this command.",
-                    NamedTextColor.RED));
+            send.accept(sender, spec.noPermission().get());
             return true;
         }
         CommandParser.Result result = CommandParser.parse(spec.root(), label, CommandParser.tokenize(args));
         if (result instanceof CommandParser.Failure failure) {
-            platform.sendMessage(sender, Component.text(failure.message(), NamedTextColor.RED));
-            platform.sendMessage(sender, Component.text(failure.usage(), NamedTextColor.GRAY));
+            send.accept(sender, Component.text(failure.message(), NamedTextColor.RED));
+            send.accept(sender, Component.text(failure.usage(), NamedTextColor.GRAY));
             return true;
         }
         CommandParser.Match match = (CommandParser.Match) result;

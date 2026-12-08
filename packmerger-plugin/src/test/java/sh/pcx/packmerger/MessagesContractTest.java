@@ -50,9 +50,9 @@ class MessagesContractTest extends MessagesContract {
         return Set.of("lint.line", "diff.line");
     }
 
-    /** The command and listener classes, and the platform layer's command code. */
+    /** The command and listener classes, and the platform layer's command code (Spigot's included). */
     @Override
     protected Set<String> playerFacingPackages() {
-        return Set.of("commands", "listeners", "command");
+        return Set.of("commands", "listeners", "command", "spigot");
     }
 }

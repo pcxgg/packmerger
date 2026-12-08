@@ -216,7 +216,8 @@ public class PackMergerCommand {
                             service().report(replyTo(ctx.sender()), requester(ctx.sender()), ctx.string("notes"));
                             return 1;
                         })));
-        return new CommandSpec(root, List.of("pm"), "packmerger.admin", "PackMerger admin commands");
+        return new CommandSpec(root, List.of("pm"), "packmerger.admin", "PackMerger admin commands",
+                () -> plugin.getMessageManager().getMessage("no-permission"));
     }
 
     /**
