@@ -44,7 +44,7 @@ bungeecord = "1.21-R0.4"
 shadow = "9.6.1"
 # pcxgg fork of plugwright (bots on Minecraft 26.2/26.3); resolved from mavenLocal,
 # see settings.gradle.
-plugwright = "3.1.0-pcx.1"
+plugwright = "3.2.0-pcx.1"
 
 [libraries]
 paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper" }
