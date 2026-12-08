@@ -12,6 +12,11 @@ import java.util.concurrent.TimeUnit;
  * {@link Scheduler} on Paper's region-aware schedulers, which Folia requires and Paper
  * also provides: async, global region and per-entity. {@code BukkitScheduler} is never
  * used (it throws on Folia).
+ *
+ * <p>The same rules as on Spigot: a player who left counts as gone even where the server has
+ * not retired the player's scheduler yet, and once PackMerger is disabled nothing is scheduled
+ * (the server would throw): global tasks are dropped and player tasks report that they will
+ * not run.</p>
  */
 final class PaperScheduler implements Scheduler {
 
@@ -45,17 +50,28 @@ final class PaperScheduler implements Scheduler {
 
     @Override
     public void runGlobal(Runnable task) {
+        if (!plugin.isEnabled()) return;
         Bukkit.getGlobalRegionScheduler().run(plugin, t -> task.run());
     }
 
     @Override
     public boolean runForPlayer(Player player, Runnable task) {
-        return player.getScheduler().run(plugin, t -> task.run(), null) != null;
+        if (!player.isOnline() || !plugin.isEnabled()) return false;
+        return player.getScheduler().run(plugin, t -> {
+            if (player.isOnline()) task.run();
+        }, null) != null;
     }
 
     @Override
     public Task runForPlayerLater(Player player, Runnable task, Runnable retired, long delayTicks) {
-        return wrap(player.getScheduler().runDelayed(plugin, t -> task.run(), retired, Math.max(1, delayTicks)));
+        if (!player.isOnline() || !plugin.isEnabled()) return null;
+        return wrap(player.getScheduler().runDelayed(plugin, t -> {
+            if (player.isOnline()) {
+                task.run();
+            } else if (retired != null) {
+                retired.run();
+            }
+        }, retired, Math.max(1, delayTicks)));
     }
 
     @Override

@@ -11,7 +11,9 @@ import java.util.concurrent.TimeUnit;
 /**
  * {@link Scheduler} on Spigot's {@code BukkitScheduler}: one main thread owns every
  * player, so the global and per-player variants both run there. Async delays are
- * converted to ticks (50 ms, at least one).
+ * converted to ticks (50 ms, at least one). Once PackMerger is disabled nothing is
+ * scheduled (Spigot would throw): global tasks are dropped and player tasks report that
+ * they will not run.
  */
 final class SpigotScheduler implements Scheduler {
 
@@ -49,12 +51,13 @@ final class SpigotScheduler implements Scheduler {
 
     @Override
     public void runGlobal(Runnable task) {
+        if (!plugin.isEnabled()) return;
         Bukkit.getScheduler().runTask(plugin, task);
     }
 
     @Override
     public boolean runForPlayer(Player player, Runnable task) {
-        if (!player.isOnline()) return false;
+        if (!player.isOnline() || !plugin.isEnabled()) return false;
         Bukkit.getScheduler().runTask(plugin, () -> {
             if (player.isOnline()) task.run();
         });
@@ -63,7 +66,7 @@ final class SpigotScheduler implements Scheduler {
 
     @Override
     public Task runForPlayerLater(Player player, Runnable task, Runnable retired, long delayTicks) {
-        if (!player.isOnline()) return null;
+        if (!player.isOnline() || !plugin.isEnabled()) return null;
         return wrap(Bukkit.getScheduler().runTaskLater(plugin, () -> {
             if (player.isOnline()) {
                 task.run();

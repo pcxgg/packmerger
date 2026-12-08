@@ -2,6 +2,8 @@ plugins {
     id 'java'
     alias(libs.plugins.shadow)
     alias(libs.plugins.plugwright)
+    // The shared unit-test kit (src/testFixtures): contracts and helpers the tests extend. Test-only.
+    id 'java-test-fixtures'
 }
 
 // group + version are set for all modules in the root build.gradle.
@@ -20,6 +22,10 @@ repositories {
     maven {
         url = 'https://hub.spigotmc.org/nexus/content/repositories/snapshots/'
         content { includeGroup 'org.spigotmc' }
+    }
+    // MockBukkit 26.3 comes from the pcxgg fork, published to mavenLocal (see bootstrap-forks).
+    mavenLocal {
+        content { includeGroup 'org.mockbukkit.mockbukkit' }
     }
 }
 
@@ -76,10 +82,28 @@ dependencies {
     compileOnly libs.minio
     runtimeDownload libs.minio
 
+    // The test kit (src/testFixtures, never shipped): the common module's contracts and the
+    // plugin's own (the plugin on MockBukkit, scheduler, descriptor, messages, server-thread guard).
+    testFixturesApi testFixtures(project(':packmerger-common'))
+    testFixturesApi sourceSets.paper.output
+    testFixturesApi libs.paper.api.test
+    testFixturesApi(libs.mockbukkit) {
+        exclude group: 'org.jetbrains.kotlin'
+        exclude group: 'org.jetbrains.kotlinx'
+    }
+    testFixturesApi platform(libs.junit.bom)
+    testFixturesApi libs.junit.jupiter
+
     // Gson ships with paper-api at runtime; the test classpath needs it explicitly.
     testImplementation libs.gson
-    // Bukkit types without a server: YamlConfiguration (fix-up rewrite) and API signatures.
-    testImplementation libs.paper.api
+    // Tests run on the NEWEST server API (Paper 26.3, Adventure 5), which is what MockBukkit
+    // mocks, with the paper source set on the classpath (MockBukkit is detected as Paper).
+    testImplementation sourceSets.paper.output
+    testImplementation libs.paper.api.test
+    testImplementation(libs.mockbukkit) {
+        exclude group: 'org.jetbrains.kotlin'
+        exclude group: 'org.jetbrains.kotlinx'
+    }
     testImplementation platform(libs.junit.bom)
     testImplementation libs.junit.jupiter
     testRuntimeOnly libs.junit.platform.launcher
@@ -158,6 +182,15 @@ tasks.named('compileJava') {
     dependsOn generateRuntimeDependencies
 }
 
+// The 26.3 test classpath (paper-api, MockBukkit) is Java 25 bytecode, so the tests and the test
+// kit are compiled for Java 25 (options.release below). The shipped source sets stay on Java 21.
+['testCompileClasspath', 'testRuntimeClasspath', 'testFixturesCompileClasspath',
+ 'testFixturesRuntimeClasspath'].each { name ->
+    configurations.named(name) {
+        attributes { attribute(TargetJvmVersion.TARGET_JVM_VERSION_ATTRIBUTE, 25) }
+    }
+}
+
 tasks.named('test') {
     useJUnitPlatform()
     // RuntimeDependenciesTest checks the generated download list against the catalog's MinIO.
@@ -223,8 +256,9 @@ tasks.named('processResources') {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
-    // Paper 1.21.4 runs on Java 21; Paper 26.x on Java 25 runs this bytecode too.
-    options.release = 21
+    // Paper 1.21.4 runs on Java 21; Paper 26.x on Java 25 runs this bytecode too. The tests and
+    // the test kit run on the Paper 26.3 API and MockBukkit, which are Java 25 bytecode.
+    options.release = name in ['compileTestJava', 'compileTestFixturesJava'] ? 25 : 21
 }
 
 // End-to-end tests: plugwright boots a real Paper server with the shaded jar and

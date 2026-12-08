@@ -15,6 +15,11 @@ paper = "1.21.4-R0.1-20250925.065901-231"
 # Spigot API of the oldest supported release: the build fails if it uses a Paper-only API.
 # Final timestamped build of 1.21.4-R0.1-SNAPSHOT from hub.spigotmc.org: immutable.
 spigot = "1.21.4-R0.1-20250325.160956-56"
+# Paper API for the TEST classpath: the newest server, which is what MockBukkit 26.3 mocks
+# (the unit-test kit runs the whole plugin on it). Test only.
+paper-test = "26.3.build.181-stable"
+# pcxgg fork of MockBukkit for Minecraft 26.3; mavenLocal only (see bootstrap-forks). Test only.
+mockbukkit = "4.118.0-pcx.1"
 # Adventure as Paper 1.21.4 ships it: the shared code compiles against this. Held back on
 # purpose like paper-api (compiling against a newer Adventure could bind methods 1.21.4 lacks).
 adventure = "4.20.0"
@@ -44,6 +49,8 @@ plugwright = "3.1.0-pcx.1"
 [libraries]
 paper-api = { module = "io.papermc.paper:paper-api", version.ref = "paper" }
 spigot-api = { module = "org.spigotmc:spigot-api", version.ref = "spigot" }
+paper-api-test = { module = "io.papermc.paper:paper-api", version.ref = "paper-test" }
+mockbukkit = { module = "org.mockbukkit.mockbukkit:mockbukkit-v26.3", version.ref = "mockbukkit" }
 adventure-api = { module = "net.kyori:adventure-api", version.ref = "adventure" }
 adventure-minimessage = { module = "net.kyori:adventure-text-minimessage", version.ref = "adventure" }
 adventure-legacy = { module = "net.kyori:adventure-text-serializer-legacy", version.ref = "adventure" }

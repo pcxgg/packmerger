@@ -28,7 +28,8 @@ jobs:
       - name: Bootstrap pcxgg forks
         uses: ./.github/actions/bootstrap-forks
         with:
-          mockbukkit-ref: ''
+          # The plugin's unit-test kit runs PackMerger on MockBukkit 26.3.
+          mockbukkit-ref: 6ee205b8c35a56d76496975217e2f227cf2be1dc
 
       # `build` runs the full JUnit suite (via check) and produces the shaded
       # jar — the same artifact the release workflow ships. Until now nothing

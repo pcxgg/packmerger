@@ -28,7 +28,8 @@ jobs:
       - name: Bootstrap pcxgg forks
         uses: ./.github/actions/bootstrap-forks
         with:
-          mockbukkit-ref: ''
+          # The plugin's unit-test kit runs PackMerger on MockBukkit 26.3.
+          mockbukkit-ref: 6ee205b8c35a56d76496975217e2f227cf2be1dc
 
       # `build` runs the test suite before producing the shaded jar, so a
       # tagged release can't ship if tests are red.
