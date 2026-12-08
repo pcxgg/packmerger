@@ -11,7 +11,8 @@ class PluginContractTest extends PluginContract {
     protected List<String> playerCommands() {
         return List.of("pm status", "pm inspect", "pm inspect collisions", "pm priority list", "pm profile list",
                 "pm fetch", "pm verbose", "pm fixup", "pm apply KitPlayer", "pm lint", "pm diff", "pm validate",
-                "pm changelog", "pm preview", "pm merge");
+                "pm changelog", "pm preview", "pm merge", "pm verbose on", "pm verbose off",
+                "pm priority top custom-models.zip", "pm inspect export");
     }
 
     @Override

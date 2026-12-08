@@ -9,6 +9,10 @@ reload.already-running: "<red>A reload is already in progress.</red>"
 reload.failed: "<red>Reload failed: {error}</red>"
 # A command that saves a setting into config.yml while the file is not valid YAML. {error}: the problem, with its line and column.
 config-unreadable: "<red>config.yml is not valid YAML ({error}), so it was not changed. Fix the file and run /pm reload first.</red>"
+# A command that changes config.yml while a reload or another such change runs.
+config-busy: "<red>A reload or another change of config.yml is running; try again when it has finished.</red>"
+# A command could not save its change into config.yml. {error}: why.
+config-change-failed: "<red>config.yml could not be changed: {error}</red>"
 
 # Validate
 validate.no-pack: "<red>No merged pack found. Run a merge first.</red>"

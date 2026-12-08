@@ -1420,6 +1420,37 @@ public class PackMergerBootstrap implements PackMergerApi {
     }
 
     /**
+     * Runs a command's change of config.yml ({@code /pm verbose}, {@code /pm priority},
+     * {@code /pm profile switch}) on the async scheduler: it reads and writes the file, which must
+     * not happen on the main thread. Changes and reloads go through the same gate, one at a time;
+     * one asked for while another runs is refused with a message, and a failure is told to
+     * {@code sender}.
+     */
+    public void changeConfigAsync(org.bukkit.command.CommandSender sender, Runnable change) {
+        CompletableFuture<Void> done;
+        try {
+            done = reloadGate.submit(task -> platform.scheduler().runAsync(task), change);
+        } catch (RuntimeException e) {
+            done = null;
+        }
+        if (done == null) {
+            send(sender, messageManager.getMessage("config-busy"));
+            return;
+        }
+        done.exceptionally(error -> {
+            Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
+                    ? error.getCause() : error;
+            if (cause instanceof ConfigManager.UnreadableConfigException unreadable) {
+                logger.warning("config.yml was not changed: " + unreadable.getMessage());
+            } else {
+                logger.error("config.yml could not be changed", cause);
+            }
+            send(sender, messageManager.getMessage("config-change-failed", "error", String.valueOf(cause.getMessage())));
+            return null;
+        });
+    }
+
+    /**
      * Performs a full reload: re-reads the config, re-initializes the upload provider,
      * and restarts the file watcher. Blocks on disk and network I/O: called off the main
      * thread through {@link #reloadAsync}.

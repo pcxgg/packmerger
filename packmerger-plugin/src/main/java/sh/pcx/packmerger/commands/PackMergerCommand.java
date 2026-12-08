@@ -633,13 +633,17 @@ public class PackMergerCommand {
 
     /** {@code /pm verbose on|off} — set log-level to debug/info and save it to config.yml. */
     private int handleVerboseSet(CommandInvocation ctx, boolean on) {
-        if (!configWritable(ctx.sender())) return 0;
-        plugin.setVerbose(on);
-        plugin.send(ctx.sender(), plugin.getMessageManager().getMessage(
-                on ? "verbose.enabled" : "verbose.disabled"));
-        plugin.getPluginLogger().info("Verbose logging " + (on ? "enabled" : "disabled")
-                + " by " + ctx.sender().getName() + " (log-level: "
-                + plugin.getConfigManager().getLogLevel() + ")");
+        CommandSender sender = ctx.sender();
+        // Reads and writes config.yml: off the main thread.
+        plugin.changeConfigAsync(sender, () -> {
+            if (!configWritable(sender)) return;
+            plugin.setVerbose(on);
+            plugin.send(sender, plugin.getMessageManager().getMessage(
+                    on ? "verbose.enabled" : "verbose.disabled"));
+            plugin.getPluginLogger().info("Verbose logging " + (on ? "enabled" : "disabled")
+                    + " by " + sender.getName() + " (log-level: "
+                    + plugin.getConfigManager().getLogLevel() + ")");
+        });
         return 1;
     }
 
@@ -947,13 +951,16 @@ public class PackMergerCommand {
                     "profiles", String.join(", ", profiles.keySet())));
             return 0;
         }
-        if (!configWritable(sender)) return 0;
-        plugin.getConfig().set("active-profile", name);
-        plugin.saveConfig();
-        plugin.getConfigManager().reload();
-        plugin.send(sender, plugin.getMessageManager().getMessage("profile.switched", "name", name));
-        plugin.send(sender, plugin.getMessageManager().getMessage("profile.merging"));
-        plugin.mergeAndUpload(sender);
+        // Reads and writes config.yml: off the main thread.
+        plugin.changeConfigAsync(sender, () -> {
+            if (!configWritable(sender)) return;
+            plugin.getConfig().set("active-profile", name);
+            plugin.saveConfig();
+            plugin.getConfigManager().reload();
+            plugin.send(sender, plugin.getMessageManager().getMessage("profile.switched", "name", name));
+            plugin.send(sender, plugin.getMessageManager().getMessage("profile.merging"));
+            plugin.mergeAndUpload(sender);
+        });
         return 1;
     }
 
@@ -1033,13 +1040,16 @@ public class PackMergerCommand {
         // returned and the mutation was computed from), so write the change there.
         String activeProfile = plugin.getConfigManager().getActiveProfile();
         String key = activeProfile != null ? "profiles." + activeProfile + ".priority" : "priority";
-        if (!configWritable(sender)) return;
-        plugin.getConfig().set(key, updated);
-        plugin.saveConfig();
-        plugin.getConfigManager().reload();
-        plugin.send(sender, updatedMessage);
-        plugin.send(sender, plugin.getMessageManager().getMessage("priority.merging"));
-        plugin.mergeAndUpload(sender);
+        // Reads and writes config.yml: off the main thread.
+        plugin.changeConfigAsync(sender, () -> {
+            if (!configWritable(sender)) return;
+            plugin.getConfig().set(key, updated);
+            plugin.saveConfig();
+            plugin.getConfigManager().reload();
+            plugin.send(sender, updatedMessage);
+            plugin.send(sender, plugin.getMessageManager().getMessage("priority.merging"));
+            plugin.mergeAndUpload(sender);
+        });
     }
 
     /** {@code /pm inspect export} — write the full report to output/last-merge-report.txt. */
@@ -1052,17 +1062,19 @@ public class PackMergerCommand {
         }
 
         File reportFile = new File(plugin.getOutputFolder(), "last-merge-report.txt");
-        try {
-            List<String> lines = InspectRenderer.fullReport(prov);
-            Files.writeString(reportFile.toPath(), String.join(System.lineSeparator(), lines),
-                    StandardCharsets.UTF_8);
-            plugin.send(sender, plugin.getMessageManager().getMessage("inspect.exported",
-                    "file", reportFile.getAbsolutePath()));
-            return 1;
-        } catch (Exception e) {
-            plugin.send(sender, plugin.getMessageManager().getMessage("inspect.export-failed",
-                    "error", String.valueOf(e.getMessage())));
-            return 0;
-        }
+        // Writes a file: off the main thread.
+        plugin.scheduler().runAsync(() -> {
+            try {
+                List<String> lines = InspectRenderer.fullReport(prov);
+                Files.writeString(reportFile.toPath(), String.join(System.lineSeparator(), lines),
+                        StandardCharsets.UTF_8);
+                plugin.send(sender, plugin.getMessageManager().getMessage("inspect.exported",
+                        "file", reportFile.getAbsolutePath()));
+            } catch (Exception e) {
+                plugin.send(sender, plugin.getMessageManager().getMessage("inspect.export-failed",
+                        "error", String.valueOf(e.getMessage())));
+            }
+        });
+        return 1;
     }
 }
