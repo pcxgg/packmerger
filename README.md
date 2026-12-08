@@ -948,6 +948,10 @@ maintained.
   <a href="https://www.paypal.com/donate/?hosted_button_id=LU5GCGRG985YY"><img src="https://raw.githubusercontent.com/pcxgg/branding/main/packmerger/branding/DONATE.png" alt="Support development: donate with PayPal" width="300"></a>
 </p>
 
+## Also from PCX
+
+Running a Discord for your server? [Kovu](https://kovu.gg) is our Discord bot and web dashboard for running communities.
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
