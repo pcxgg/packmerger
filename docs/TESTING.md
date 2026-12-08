@@ -6,6 +6,18 @@ Unit tests live under each module's `src/test/java` (e.g. `packmerger-plugin/`,
 `packmerger-bedrock/`, `packmerger-common/`) and run with `./gradlew test` (also run
 by `./gradlew build` and by CI on every push/PR — see `.github/workflows/ci.yml`).
 
+The PCX unit-test kit (`src/testFixtures` in `packmerger-common` and `packmerger-plugin`) holds
+the contracts every PCX plugin runs, each extended by one test here: `ConfigContractTest`
+(config.yml: every key read, every key read is in the file, a wrong value at any key reported)
+and `ProxyConfigContractTest` (the proxies' config.properties), `PluginYmlTest` (plugin.yml and
+the permissions the code checks), `MessagesContractTest` (messages_en.yml and the keys the code
+sends; no player text written into commands and listeners), `PaperSchedulerContractTest` and
+`SpigotSchedulerContractTest`, and `PluginContractTest`: the whole plugin on MockBukkit 26.3
+(`PluginTestSupport`, through the stand-in `KitPlugin`), where the standard flows and a list of
+commands must make no blocking call on the server thread, and a config.yml that does not parse
+must leave the plugin enabled. `verifyShadedJar` (part of `check`) reads the shipped jars class by
+class.
+
 Current coverage is strong for the **pure-logic layer**: every merge strategy,
 the JSON merger, orphan detection, the pack-format registry, profile/S3 config
 records, priority mutation, inspect rendering, the PCX service client (against a
@@ -31,7 +43,8 @@ Much of the I/O layer now has tests of its own, without a Bukkit server:
   driven by protocol-level bots, see the README) cover merging, self-host serving,
   distribution, reloads and the command surface.
 
-Still without a unit test, because these classes take a `PackMergerBootstrap`:
+Still without a unit test of their own, because these classes take a `PackMergerBootstrap` (the
+plugin contract runs them only as far as its flows reach):
 `PackMergeEngine` (including `mergeCandidate` for `/pm preview`), `PackDistributor`, the
 publish path in `PackMergerBootstrap` (`publish`, `publishVariants`, the presigned-URL
 refresh), and the `SelfHostProvider` and `PolymathUploadProvider` classes themselves.

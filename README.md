@@ -100,7 +100,12 @@ The shaded jar (with all dependencies bundled) is output to:
 packmerger-plugin/build/libs/packmerger-plugin-<version>.jar
 ```
 
-Requires JDK 25 to compile (the bytecode targets Java 21).
+Requires JDK 25 to compile (the bytecode targets Java 21; the unit tests run on the Paper 26.3 API).
+
+The plugin's unit tests run PackMerger on MockBukkit for Minecraft 26.3, from the
+[pcxgg fork](https://github.com/pcxgg/MockBukkit) (branch `minecraft/v26.3`, version `4.118.0-pcx.1`),
+which is not published either: check it out and run `./gradlew publishToMavenLocal` in it once, as
+`.github/actions/bootstrap-forks` does in CI.
 
 ### End-to-end tests
 
@@ -158,8 +163,9 @@ the JDK 21 `java`, and start the runner yourself with stdin held open (it stops 
 CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suite.
 Even so, every Gradle invocation resolves the plugwright Gradle plugin, so each job first runs
 `.github/actions/bootstrap-forks`: it clones `pcxgg/plugwright` at a pinned commit, publishes the
-Gradle plugin to Maven local (JDK 17 toolchain) and caches the result per commit. Bump the
-`plugwright-ref` default in that action after changing the fork. To run the e2e suite in CI, a job
+Gradle plugin to Maven local (JDK 17 toolchain), does the same for `pcxgg/MockBukkit` (the
+`mockbukkit-ref` the workflows pass) and caches the result per commit. Bump the `plugwright-ref`
+default in that action after changing the fork. To run the e2e suite in CI, a job
 would additionally have to build the fork's runner next to the checkout as above.
 
 ## Releasing
