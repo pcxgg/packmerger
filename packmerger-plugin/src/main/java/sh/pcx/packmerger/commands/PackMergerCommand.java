@@ -850,16 +850,16 @@ public class PackMergerCommand {
         RemotePackManager rpm = plugin.getRemotePackManager();
         List<RemoteSpec> specs = plugin.getConfigManager().getRemotePacks();
         if (specs.isEmpty()) {
-            plugin.send(sender, MINI.deserialize("<gray>No remote packs configured.</gray>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("fetch.none"));
             return 1;
         }
         plugin.scheduler().runAsync(() -> {
             List<FetchResult> results = rpm.fetchAll(specs, RemotePackManager.Trigger.MANUAL);
             for (FetchResult r : results) {
-                plugin.send(sender, MINI.deserialize(fetchLine(r)));
+                plugin.send(sender, fetchLine(r));
                 sendNextScheduled(sender, r.alias());
             }
-            plugin.send(sender, MINI.deserialize("<gray>Triggering merge with refreshed packs…</gray>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("fetch.merging"));
             plugin.mergeAndUpload(sender);
         });
         return 1;
@@ -874,15 +874,14 @@ public class PackMergerCommand {
                 .findFirst()
                 .orElse(null);
         if (spec == null) {
-            plugin.send(sender, MINI.deserialize("<red>Unknown remote pack alias: <white>"
-                    + alias + "</white></red>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("fetch.unknown-alias", "alias", alias));
             return 0;
         }
         plugin.scheduler().runAsync(() -> {
             FetchResult result = plugin.getRemotePackManager().fetch(spec);
-            plugin.send(sender, MINI.deserialize(fetchLine(result)));
+            plugin.send(sender, fetchLine(result));
             sendNextScheduled(sender, alias);
-            plugin.send(sender, MINI.deserialize("<gray>Triggering merge with refreshed pack…</gray>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("fetch.merging-one"));
             plugin.mergeAndUpload(sender);
         });
         return 1;
@@ -894,21 +893,18 @@ public class PackMergerCommand {
         if (next == null) return;
         String when = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
                 .withZone(java.time.ZoneId.systemDefault()).format(next);
-        plugin.send(sender, MINI.deserialize("<gray>  next scheduled check: " + when + "</gray>"));
+        plugin.send(sender, plugin.getMessageManager().getMessage("fetch.next-check", "time", when));
     }
 
-    private static String fetchLine(FetchResult r) {
-        return switch (r.status()) {
-            case FETCHED -> "<green>✓</green> <white>" + r.alias() + "</white> <gray>— fetched ("
-                    + r.detail() + ")</gray>";
-            case NOT_MODIFIED -> "<green>✓</green> <white>" + r.alias() + "</white> <gray>— cached ("
-                    + r.detail() + ")</gray>";
-            case ERROR_USING_CACHE -> "<yellow>!</yellow> <white>" + r.alias()
-                    + "</white> <gray>— fetch failed; using cache (" + r.detail() + ")</gray>";
-            case ERROR_NO_CACHE -> "<red>✗</red> <white>" + r.alias()
-                    + "</white> <gray>— fetch failed, no cache (" + r.detail() + ")</gray>";
-            case SKIPPED_BY_POLICY -> "<gray>· " + r.alias() + " — skipped (" + r.detail() + ")</gray>";
+    private net.kyori.adventure.text.Component fetchLine(FetchResult r) {
+        String key = switch (r.status()) {
+            case FETCHED -> "fetch.fetched";
+            case NOT_MODIFIED -> "fetch.cached";
+            case ERROR_USING_CACHE -> "fetch.failed-using-cache";
+            case ERROR_NO_CACHE -> "fetch.failed-no-cache";
+            case SKIPPED_BY_POLICY -> "fetch.skipped";
         };
+        return plugin.getMessageManager().getMessage(key, "alias", r.alias(), "detail", String.valueOf(r.detail()));
     }
 
     // ---- /pm profile ----------------------------------------------------
@@ -918,17 +914,14 @@ public class PackMergerCommand {
         CommandSender sender = ctx.sender();
         var profiles = plugin.getConfigManager().getProfiles();
         if (profiles.isEmpty()) {
-            plugin.send(sender, MINI.deserialize("<gray>No profiles defined. "
-                    + "Add a <white>profiles:</white> section to config.yml to use this feature.</gray>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("profile.none"));
             return 1;
         }
         String active = plugin.getConfigManager().getActiveProfile();
-        plugin.send(sender, MINI.deserialize("<aqua>━━━ Profiles ━━━</aqua>"));
-        profiles.forEach((name, cfg) -> {
-            String marker = name.equals(active) ? " <green>(active)</green>" : "";
-            plugin.send(sender, MINI.deserialize("  <white>" + name + "</white>"
-                    + " <gray>[" + cfg.priority().size() + " packs]</gray>" + marker));
-        });
+        plugin.send(sender, plugin.getMessageManager().getMessage("profile.header"));
+        profiles.forEach((name, cfg) -> plugin.send(sender, plugin.getMessageManager().getMessage(
+                name.equals(active) ? "profile.line-active" : "profile.line",
+                "name", name, "count", String.valueOf(cfg.priority().size()))));
         return 1;
     }
 
@@ -949,17 +942,17 @@ public class PackMergerCommand {
         String name = ctx.string("name");
         var profiles = plugin.getConfigManager().getProfiles();
         if (!profiles.containsKey(name)) {
-            plugin.send(sender, MINI.deserialize("<red>Unknown profile: <white>" + name + "</white></red>"));
-            plugin.send(sender, MINI.deserialize("<gray>Known profiles:</gray> <white>"
-                    + String.join(", ", profiles.keySet()) + "</white>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("profile.unknown", "name", name));
+            plugin.send(sender, plugin.getMessageManager().getMessage("profile.known",
+                    "profiles", String.join(", ", profiles.keySet())));
             return 0;
         }
         if (!configWritable(sender)) return 0;
         plugin.getConfig().set("active-profile", name);
         plugin.saveConfig();
         plugin.getConfigManager().reload();
-        plugin.send(sender, MINI.deserialize("<green>Switched to profile <white>" + name + "</white></green>"));
-        plugin.send(sender, MINI.deserialize("<gray>Triggering merge with new profile…</gray>"));
+        plugin.send(sender, plugin.getMessageManager().getMessage("profile.switched", "name", name));
+        plugin.send(sender, plugin.getMessageManager().getMessage("profile.merging"));
         plugin.mergeAndUpload(sender);
         return 1;
     }
@@ -971,13 +964,13 @@ public class PackMergerCommand {
         CommandSender sender = ctx.sender();
         List<String> priority = plugin.getConfigManager().getPriority();
         if (priority.isEmpty()) {
-            plugin.send(sender, MINI.deserialize("<gray>Priority list is empty.</gray>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("priority.empty"));
             return 1;
         }
-        plugin.send(sender, MINI.deserialize("<aqua>━━━ Priority (highest first) ━━━</aqua>"));
+        plugin.send(sender, plugin.getMessageManager().getMessage("priority.header"));
         for (int i = 0; i < priority.size(); i++) {
-            plugin.send(sender, MINI.deserialize(
-                    "<yellow>" + (i + 1) + ".</yellow> <white>" + priority.get(i) + "</white>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("priority.line",
+                    "position", String.valueOf(i + 1), "pack", priority.get(i)));
         }
         return 1;
     }
@@ -998,11 +991,12 @@ public class PackMergerCommand {
                 default -> throw new IllegalStateException("unknown op: " + op);
             };
         } catch (IllegalArgumentException e) {
-            plugin.send(sender, MINI.deserialize("<red>" + e.getMessage() + "</red>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("priority.error", "error", e.getMessage()));
             return 0;
         }
 
-        persistPriorityAndReMerge(sender, updated, "moved <white>" + pack + "</white> " + op);
+        persistPriorityAndReMerge(sender, updated,
+                plugin.getMessageManager().getMessage("priority.moved", "pack", pack, "direction", op));
         return 1;
     }
 
@@ -1017,11 +1011,12 @@ public class PackMergerCommand {
         try {
             updated = PriorityMutator.set(current, pack, position);
         } catch (IllegalArgumentException e) {
-            plugin.send(sender, MINI.deserialize("<red>" + e.getMessage() + "</red>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("priority.error", "error", e.getMessage()));
             return 0;
         }
 
-        persistPriorityAndReMerge(sender, updated, "set <white>" + pack + "</white> to position " + position);
+        persistPriorityAndReMerge(sender, updated, plugin.getMessageManager().getMessage("priority.set",
+                "pack", pack, "position", String.valueOf(position)));
         return 1;
     }
 
@@ -1032,7 +1027,8 @@ public class PackMergerCommand {
      * YAML writer keeps the file's values and comments, but may change quoting and
      * spacing.
      */
-    private void persistPriorityAndReMerge(CommandSender sender, List<String> updated, String what) {
+    private void persistPriorityAndReMerge(CommandSender sender, List<String> updated,
+                                           net.kyori.adventure.text.Component updatedMessage) {
         // An active profile's priority shadows the root list (that's what getPriority()
         // returned and the mutation was computed from), so write the change there.
         String activeProfile = plugin.getConfigManager().getActiveProfile();
@@ -1041,8 +1037,8 @@ public class PackMergerCommand {
         plugin.getConfig().set(key, updated);
         plugin.saveConfig();
         plugin.getConfigManager().reload();
-        plugin.send(sender, MINI.deserialize("<green>Priority updated:</green> <gray>" + what + "</gray>"));
-        plugin.send(sender, MINI.deserialize("<gray>Triggering merge with new priority…</gray>"));
+        plugin.send(sender, updatedMessage);
+        plugin.send(sender, plugin.getMessageManager().getMessage("priority.merging"));
         plugin.mergeAndUpload(sender);
     }
 
@@ -1051,7 +1047,7 @@ public class PackMergerCommand {
         CommandSender sender = ctx.sender();
         MergeProvenance prov = plugin.getLastMergeProvenance();
         if (prov == null) {
-            plugin.send(sender, MINI.deserialize("<red>No merge has completed yet.</red>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("inspect.no-merge"));
             return 0;
         }
 
@@ -1060,12 +1056,12 @@ public class PackMergerCommand {
             List<String> lines = InspectRenderer.fullReport(prov);
             Files.writeString(reportFile.toPath(), String.join(System.lineSeparator(), lines),
                     StandardCharsets.UTF_8);
-            plugin.send(sender, MINI.deserialize("<green>Wrote merge report to <white>"
-                    + reportFile.getAbsolutePath() + "</white></green>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("inspect.exported",
+                    "file", reportFile.getAbsolutePath()));
             return 1;
         } catch (Exception e) {
-            plugin.send(sender, MINI.deserialize("<red>Failed to write report: "
-                    + e.getMessage() + "</red>"));
+            plugin.send(sender, plugin.getMessageManager().getMessage("inspect.export-failed",
+                    "error", String.valueOf(e.getMessage())));
             return 0;
         }
     }

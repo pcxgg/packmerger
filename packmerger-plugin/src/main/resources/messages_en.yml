@@ -52,6 +52,8 @@ status.pack-url: "<gray>Pack URL: <white>{url}</white></gray>"
 status.hosting-route: "<gray>Hosting route: <white>{route}</white></gray>"
 status.self-host: "<gray>Self-host: <white>port {port}, {state}</white></gray>"
 status.resolved-host: "<gray>Resolved host: <white>{host}</white> (from {source})</gray>"
+# On join, to players with packmerger.admin, while players probably cannot download the pack. {problem}: why.
+status.hosting-alert: "<red>[PackMerger] {problem}</red>"
 status.host-not-routable: "<red>Not reachable from the internet: {advice}</red>"
 status.verification-passed: "<gray>Verification: <green>passed</green> at {time} <white>({detail})</white></gray>"
 status.verification-failed: "<gray>Verification: <red>FAILED</red> at {time} <white>({detail})</white></gray>"
@@ -102,6 +104,46 @@ apply.sent-all: "<green>Force-sent resource pack to {count} player(s)</green>"
 apply.sent-player: "<green>Force-sent resource pack to {player}</green>"
 apply.no-match: "<red>No matching player found.</red>"
 apply.player-error: "<red>Player not found: {error}</red>"
+
+# Fetch (remote packs). {alias}: the pack's name under remote-packs, {detail}: what happened.
+fetch.none: "<gray>No remote packs configured.</gray>"
+fetch.unknown-alias: "<red>Unknown remote pack alias: <white>{alias}</white></red>"
+fetch.fetched: "<green>✓</green> <white>{alias}</white> <gray>— fetched ({detail})</gray>"
+fetch.cached: "<green>✓</green> <white>{alias}</white> <gray>— cached ({detail})</gray>"
+fetch.failed-using-cache: "<yellow>!</yellow> <white>{alias}</white> <gray>— fetch failed; using cache ({detail})</gray>"
+fetch.failed-no-cache: "<red>✗</red> <white>{alias}</white> <gray>— fetch failed, no cache ({detail})</gray>"
+fetch.skipped: "<gray>· {alias} — skipped ({detail})</gray>"
+# {time}: the next check of remote-packs.<alias>.schedule.
+fetch.next-check: "<gray>  next scheduled check: {time}</gray>"
+fetch.merging: "<gray>Triggering merge with refreshed packs…</gray>"
+fetch.merging-one: "<gray>Triggering merge with refreshed pack…</gray>"
+
+# Profiles. {name}: a profile, {count}: how many packs its priority list has.
+profile.none: "<gray>No profiles defined. Add a <white>profiles:</white> section to config.yml to use this feature.</gray>"
+profile.header: "<aqua>━━━ Profiles ━━━</aqua>"
+profile.line: "  <white>{name}</white> <gray>[{count} packs]</gray>"
+profile.line-active: "  <white>{name}</white> <gray>[{count} packs]</gray> <green>(active)</green>"
+profile.unknown: "<red>Unknown profile: <white>{name}</white></red>"
+# {profiles}: the defined profiles, comma-separated.
+profile.known: "<gray>Known profiles:</gray> <white>{profiles}</white>"
+profile.switched: "<green>Switched to profile <white>{name}</white></green>"
+profile.merging: "<gray>Triggering merge with new profile…</gray>"
+
+# Priority. {pack}: a pack file name, {position}: its place in the list (1 is the highest).
+priority.empty: "<gray>Priority list is empty.</gray>"
+priority.header: "<aqua>━━━ Priority (highest first) ━━━</aqua>"
+priority.line: "<yellow>{position}.</yellow> <white>{pack}</white>"
+# {error}: why the change was refused (the pack is not in the list, the position is out of range).
+priority.error: "<red>{error}</red>"
+# {direction}: up, down, top or bottom.
+priority.moved: "<green>Priority updated:</green> <gray>moved <white>{pack}</white> {direction}</gray>"
+priority.set: "<green>Priority updated:</green> <gray>set <white>{pack}</white> to position {position}</gray>"
+priority.merging: "<gray>Triggering merge with new priority…</gray>"
+
+# Inspect export. {file}: where the report was written, {error}: why it could not be.
+inspect.no-merge: "<red>No merge has completed yet.</red>"
+inspect.exported: "<green>Wrote merge report to <white>{file}</white></green>"
+inspect.export-failed: "<red>Failed to write report: {error}</red>"
 
 # Merge pipeline
 merge.already-running: "<red>A merge is already in progress!</red>"

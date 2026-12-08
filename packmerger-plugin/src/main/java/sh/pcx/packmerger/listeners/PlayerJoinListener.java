@@ -78,8 +78,8 @@ public class PlayerJoinListener implements Listener {
             plugin.scheduler().runForPlayerLater(player, () -> {
                 String hostingProblem = plugin.getHostingProblem();
                 if (hostingProblem != null) {
-                    plugin.send(player, net.kyori.adventure.text.Component.text("[PackMerger] " + hostingProblem,
-                            net.kyori.adventure.text.format.NamedTextColor.RED));
+                    plugin.send(player, plugin.getMessageManager().getMessage("status.hosting-alert",
+                            "problem", hostingProblem));
                 }
             }, null, 40L);
         }
