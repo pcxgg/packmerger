@@ -1161,7 +1161,7 @@ service:
   enabled: true
   # Tell admins about a newer release.
   updates: true
-  # Show the author's announcements (each one once; urgent ones on every start).
+  # Show the author's announcements (each one once; critical ones on every start).
   announcements: true
   # Warn when this Minecraft version needs a newer PackMerger, or this version has a known
   # problem.

@@ -350,7 +350,7 @@ English uses `messages_en.yml`; another language uses `messages_<language>.yml` 
 service:
   enabled: true        # off: PackMerger never contacts the service
   updates: true        # tell admins about a newer release
-  announcements: true  # the author's announcements (each once; urgent ones every start)
+  announcements: true  # the author's announcements (each once; critical ones every start)
   compatibility: true  # warn when this Minecraft version needs a newer PackMerger, or this version has a known problem
   changelog: true      # /pm changelog
   languages: true      # /pm language download <code>
