@@ -10,6 +10,9 @@ import org.bukkit.event.HandlerList;
  * <p>Distinct from {@link PackMergedEvent} in that the pack is now
  * reachable from clients — use this for "post a URL to Discord" style
  * integrations that need the final distribution URL.</p>
+ *
+ * <p>Also fired when the existing merged pack is re-published without a
+ * merge, on startup and on {@code /pm reload}.</p>
  */
 public class PackUploadedEvent extends Event {
 

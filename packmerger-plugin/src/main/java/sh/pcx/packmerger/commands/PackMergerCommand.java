@@ -942,9 +942,9 @@ public class PackMergerCommand {
     /**
      * Writes the updated priority list back to {@code config.yml} via Bukkit's
      * config API (into the active profile's list when a profile is active),
-     * invalidates the cached ConfigManager state, and triggers a re-merge. Comments in the on-disk config are lost — Bukkit's YAML writer
-     * doesn't preserve them. Documented behaviour; the alternative (manual
-     * YAML mutation) is a rabbit hole we're not opening for this feature.
+     * invalidates the cached ConfigManager state, and triggers a re-merge. Bukkit's
+     * YAML writer keeps the file's values and comments, but may change quoting and
+     * spacing.
      */
     private void persistPriorityAndReMerge(CommandSender sender, List<String> updated, String what) {
         // An active profile's priority shadows the root list (that's what getPriority()

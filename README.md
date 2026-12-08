@@ -799,7 +799,7 @@ api.triggerMerge();
 Events (in `sh.pcx.packmerger.api.events`; asynchronous except
 `PackSentToPlayerEvent`, which fires on the player's region thread):
 `PackMergerCollectPacksEvent`, `PackMergeStartedEvent`, `PackMergedEvent`,
-`PackUploadedEvent`, `PackUploadFailedEvent`, `PackValidationFailedEvent`,
+`PackUploadedEvent` (also when the existing pack is re-published on startup or `/pm reload`), `PackUploadFailedEvent`, `PackValidationFailedEvent`,
 `PackSentToPlayerEvent`, `PackBedrockConvertedEvent`.
 
 ### Per-Server Pack Output

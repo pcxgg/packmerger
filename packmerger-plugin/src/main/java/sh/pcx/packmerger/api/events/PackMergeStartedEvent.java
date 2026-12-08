@@ -6,8 +6,8 @@ import org.bukkit.event.HandlerList;
 import java.util.List;
 
 /**
- * Fired asynchronously on the merge thread when a merge pipeline starts,
- * before any pack files are read.
+ * Fired asynchronously on the merge thread once a merge has produced its
+ * output, before that output is validated and published.
  *
  * <p>Listeners receive the merge order (highest priority first) that the
  * engine resolved from config + per-server include/exclude rules. This event
