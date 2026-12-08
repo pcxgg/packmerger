@@ -41,6 +41,9 @@ are merged so nothing is silently overwritten.
 - **Stays up to date.** Hot reload on file changes, scheduled refresh of remote packs, profiles
   for seasonal pack sets, and Discord alerts when something fails.
 - **For developers.** A plugin API and Bukkit events to add packs and react to merges.
+- **Update notices.** Admins hear about new releases, the author's announcements and known
+  problems in the console and when they join; `/pm changelog` lists the recent releases. Nothing
+  about your server is sent, and each part can be switched off.
 
 Each of these is described in detail further down.
 
@@ -161,9 +164,10 @@ would additionally have to build the fork's runner next to the checkout as above
 
 ## Releasing
 
-1. Bump `version` in `build.gradle`, turn the `[Unreleased]` section of `CHANGELOG.md` into `[x.y.z] - YYYY-MM-DD`, update `versions.json` (the in-game update check reads it) and refresh `spigot-resource.bbcode`.
+1. Bump `version` in `build.gradle`, turn the `[Unreleased]` section of `CHANGELOG.md` into `[x.y.z] - YYYY-MM-DD`, update `versions.json` (PackMerger 1.3.x and older read it for their update notice; 1.4.0 and newer ask the PCX service) and refresh `spigot-resource.bbcode`.
 2. Commit, tag `vx.y.z` and push the tag. The Release workflow builds the plugin, Velocity and Bungee jars and creates the GitHub release from that changelog section.
 3. Upload `packmerger-plugin-x.y.z.jar` to SpigotMC and paste `spigot-update-x.y.z.bbcode` as the update post.
+4. Last, once the download exists, announce the release on the PCX service from the pcx-api checkout: `node scripts/pcx.mjs release packmerger x.y.z --url <SpigotMC updates page> --notes "<one sentence for admins>" --change "<changelog line>" ...`, then check `curl https://api.pcx.sh/v1/plugins/packmerger`. Running servers show the update notice within about six hours.
 
 `spigot-resource.bbcode` is the SpigotMC resource page. SpigotMC runs XenForo 1.4, whose BBCode is limited: only `[B] [I] [U] [S] [COLOR] [SIZE] [FONT] [URL] [IMG] [LIST] [LIST=1] [*] [CODE] [QUOTE] [SPOILER] [CENTER] [LEFT] [RIGHT] [INDENT]` render. There are no tables, headings, `[ICODE]`, `[HR]` or Markdown, so section headings are centred coloured text, inline code is `[FONT=Courier New]`, and `[CODE]` blocks go inside `[SPOILER]`s rather than lists.
 
@@ -332,6 +336,31 @@ notifications:
       publish: false
 ```
 
+### Language
+
+```yaml
+language: "en"
+```
+
+English uses `messages_en.yml`; another language uses `messages_<language>.yml` in the plugin folder. `/pm language download <code>` fetches a published translation (checked against its SHA-256; an edited copy of the file is kept as a backup), and any message a translation lacks is shown in English. Edit `messages_en.yml` to change the English wording.
+
+### PCX Service
+
+```yaml
+service:
+  enabled: true        # off: PackMerger never contacts the service
+  updates: true        # tell admins about a newer release
+  announcements: true  # the author's announcements (each once; urgent ones every start)
+  compatibility: true  # warn when this Minecraft version needs a newer PackMerger, or this version has a known problem
+  changelog: true      # /pm changelog
+  languages: true      # /pm language download <code>
+  reports: true        # /pm report
+```
+
+At start-up and every six hours PackMerger asks the PCX service (`api.pcx.sh`) what is new for PackMerger, in the background. The request carries nothing about your server but the PackMerger version. What it says is logged in the console and told on join to players with `packmerger.service`; it never changes anything on its own, and when the service cannot be reached PackMerger works exactly the same. `/pm report [notes]` puts the last error PackMerger logged, `config.yml` with passwords, keys, addresses and links stripped, and your notes into `report-preview.txt` and shows a summary; nothing is sent until you run `/pm report confirm` within five minutes, and you get a private link to the report, kept for 30 days.
+
+A `config.yml` from 1.3.x is updated on the first start: the old `update-check` section becomes `service` (`update-check.enabled: false` becomes `service.enabled: false`), and the previous file is kept as `config.v11-backup.yml`.
+
 ### Logging
 
 ```yaml
@@ -370,6 +399,9 @@ All commands require `packmerger.admin` permission (default: op).
 | `/pm profile switch <name>` | Activate a profile and trigger a merge with its priority |
 | `/pm fetch` | Re-download every remote pack (ignores refresh policy) |
 | `/pm fetch <alias>` | Re-download one named remote pack |
+| `/pm changelog` | The recent PackMerger releases (PCX service) |
+| `/pm language download <code>` | Download a translation of the messages as `messages_<code>.yml` (PCX service) |
+| `/pm report [notes]` | Prepare an error report and show what it holds; `/pm report confirm` sends it (PCX service) |
 
 ### Permissions
 
@@ -377,6 +409,7 @@ All commands require `packmerger.admin` permission (default: op).
 |---|---|---|
 | `packmerger.admin` | op | Access to all `/packmerger` commands |
 | `packmerger.notify` | true (all players) | Receive chat notifications when a new pack is available |
+| `packmerger.service` | op (included in `packmerger.admin`) | Told on join about a newer PackMerger release, announcements and known problems |
 
 ## How It Works
 

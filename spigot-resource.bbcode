@@ -25,6 +25,7 @@ It is built for servers running more than one pack source: an item plugin, a mod
 [*][B]Bedrock players[/B] (experimental) - converts custom items for Geyser
 [*][B]Hands-off updates[/B] - hot reload, scheduled refresh of remote packs, profiles for seasonal pack sets, Discord alerts
 [*][B]Plugin API[/B] - other plugins can add packs and react to merges
+[*][B]Update notices[/B] - new releases, announcements and known problems in the console and on join; nothing about your server is sent, and each part can be switched off
 [/LIST]
 
 [SIZE=5][B]Downloads[/B][/SIZE]
@@ -69,12 +70,16 @@ Tested by hand and by an automated end-to-end suite that boots real Paper, Folia
 /pm fetch [alias]                Re-download remote packs
 /pm fixup [plugin]               Fix other plugins that send their own pack
 /pm verbose [on|off]             Debug logging
+/pm changelog                    Recent PackMerger releases
+/pm language download <code>     Get a translation of the messages
+/pm report [notes]               Send the last error (you see it first)
 [/CODE]
 
 [SIZE=5][B]Permissions[/B][/SIZE]
 [CODE]
 packmerger.admin     All /pm commands (op)
 packmerger.notify    Told when a new pack is available (everyone)
+packmerger.service   Told about PackMerger updates and known problems (op)
 [/CODE]
 
 [SIZE=5][B]Configuration[/B][/SIZE]
