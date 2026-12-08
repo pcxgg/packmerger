@@ -36,6 +36,12 @@ tasks.named('shadowJar') {
     archiveClassifier.set('')
 }
 
+// The unshaded jar is only an intermediate: it gets its own name, so it never overwrites the
+// shaded jar that ships (both would otherwise be <module>-<version>.jar).
+tasks.named('jar') {
+    archiveClassifier.set('plain')
+}
+
 tasks.named('build') {
     dependsOn tasks.named('shadowJar')
 }
