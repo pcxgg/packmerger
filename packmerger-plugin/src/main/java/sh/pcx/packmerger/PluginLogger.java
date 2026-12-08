@@ -11,9 +11,10 @@ import java.util.logging.Level;
  * configurable log levels.
  *
  * <p>
- * All messages are sent to the console via {@link Bukkit#getConsoleSender()}
- * for colored
- * output. Message content is appended as {@link Component#text(String)} (not
+ * Informational and debug messages are sent to the console via
+ * {@link Bukkit#getConsoleSender()} for colored output; warnings and errors go through the
+ * plugin's logger at {@code WARNING} and {@code SEVERE}, so they are warnings and errors in the
+ * server log. Message content is appended as {@link Component#text(String)} (not
  * parsed by
  * MiniMessage) to prevent tag injection from file paths or user input.
  * </p>
@@ -146,37 +147,39 @@ public class PluginLogger {
         log("<blue>[REMOTE]</blue>", message);
     }
 
-    /** Non-fatal issue warnings. */
+    /**
+     * Non-fatal issue warnings, logged at {@link Level#WARNING} through the plugin's logger (the
+     * server prefixes {@code [PackMerger]}), so the server log, log filters and monitoring see a
+     * warning, not an INFO line.
+     */
     public void warning(String message) {
         if (!isEnabled(LogLevel.WARNING))
             return;
-        log("<yellow>[WARNING]</yellow>", message);
+        plugin.getLogger().log(Level.WARNING, message);
     }
 
-    /** Non-fatal issue warnings with a stack trace. */
+    /** Non-fatal issue warnings with a stack trace, as one {@link Level#WARNING} record. */
     public void warning(String message, Throwable throwable) {
         remember(false, message, throwable);
         if (!isEnabled(LogLevel.WARNING))
             return;
-        log("<yellow>[WARNING]</yellow>", message);
-        plugin.getLogger().log(Level.WARNING, "", throwable);
+        plugin.getLogger().log(Level.WARNING, message, throwable);
     }
 
-    /** Failure messages. */
+    /** Failure messages, logged at {@link Level#SEVERE} (an ERROR line in the server log). */
     public void error(String message) {
         remember(true, message, null);
         if (!isEnabled(LogLevel.ERROR))
             return;
-        log("<red>[ERROR]</red>", message);
+        plugin.getLogger().log(Level.SEVERE, message);
     }
 
-    /** Failure messages with a stack trace. */
+    /** Failure messages with a stack trace, as one {@link Level#SEVERE} record. */
     public void error(String message, Throwable throwable) {
         remember(true, message, throwable);
         if (!isEnabled(LogLevel.ERROR))
             return;
-        log("<red>[ERROR]</red>", message);
-        plugin.getLogger().log(Level.SEVERE, "", throwable);
+        plugin.getLogger().log(Level.SEVERE, message, throwable);
     }
 
     /** Verbose debug messages, disabled by default. */

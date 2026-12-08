@@ -159,6 +159,8 @@ test('with required + enforce-required, declining the pack kicks the player', as
 });
 
 test('/pm reload runs off the main thread: commands answer during a slow remote fetch, a second reload is refused',
+  // The origin answers 503 on purpose, and with nothing cached PackMerger logs that as an error.
+  { allowErrors: [/\[remote\] slow-origin: fetch failed and no cache available \(HTTP 503 from /] },
   async ({ server, cleanup }) => {
     // A remote pack origin that holds every request until released, then answers 503
     // (nothing is merged from it, so the pack content does not change).

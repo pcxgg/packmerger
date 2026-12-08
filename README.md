@@ -373,7 +373,7 @@ A `config.yml` of an older version (1.3.x or earlier) is updated on the first st
 log-level: "info"                  # "debug", "info", "warning" or "error"
 ```
 
-`"debug"` logs every file merge, pack send, resource-pack status, validation check and file watcher event, for troubleshooting. `/pm verbose on` switches to `"debug"` and `/pm verbose off` back to `"info"` without a reload; the choice is saved to `log-level` in `config.yml`.
+`"debug"` logs every file merge, pack send, resource-pack status, validation check and file watcher event, for troubleshooting. Warnings and errors are `WARN` and `ERROR` lines of the server log (prefixed `[PackMerger]`), so log filters and monitoring see them; the other lines carry a coloured tag such as `[MERGE]` or `[UPLOAD]`. `/pm verbose on` switches to `"debug"` and `/pm verbose off` back to `"info"` without a reload; the choice is saved to `log-level` in `config.yml`.
 
 ## Commands & Permissions
 

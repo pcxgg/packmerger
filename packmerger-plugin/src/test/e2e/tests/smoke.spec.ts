@@ -63,7 +63,7 @@ test('smoke: plugin enables and publishes the first merge without errors', only,
   const firstUpload = log.findIndex((line) => line.includes('Pack uploaded successfully'));
   const startup = log.slice(0, firstUpload + 1);
   expect(startup.filter((line) => /Exception|NoSuchMethodError|NoClassDefFoundError/.test(line))).toEqual([]);
-  expect(startup.filter((line) => /\[PackMerger\].*\[ERROR\]/.test(line))).toEqual([]);
+  expect(startup.filter((line) => /\[PackMerger\]/.test(line) && /\b(ERROR|SEVERE)\b/.test(line))).toEqual([]);
 });
 
 test('smoke: a joining player is offered the served pack and its status is tracked', only, async ({ player, server }) => {

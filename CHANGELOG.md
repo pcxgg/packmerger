@@ -41,6 +41,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Proxy message protocol 3.** Backends and proxy plugins of 1.4 speak protocol 3 (1.3 spoke 2) and reject messages of another version with a log line that names the side to update; update the proxy plugin and the backends together.
 - Folia: the `notify` on-new-pack broadcast and the admin hosting alert check permissions and send messages on each player's own region instead of an upload thread.
 - Bedrock conversion reads the merged pack's entries from the zip as it needs them (item definitions, their models and textures) instead of loading the whole pack into memory first.
+- **Warnings and errors are warnings and errors in the server log.** They were written to the console as INFO lines with a coloured `[WARNING]` or `[ERROR]` tag, so log filters, monitoring and anything else reading the log by level never saw PackMerger report a problem. They are now `WARN` and `ERROR` lines (prefixed `[PackMerger]` by the server), with a stack trace in the same entry as its message; info and debug lines keep their coloured tags.
 - Hot reload: running out of OS file-watch handles (Linux inotify limits) is logged as a warning that names the sysctl settings, not as an error with a stack trace.
 - Dependency updates: the S3 provider downloads MinIO 9.0.4 and its current libraries (OkHttp 5.5.1, Jackson 2.21.8, Guava 33.7.2, Bouncy Castle 1.86 and others), each checked against its SHA-256 as before.
 
