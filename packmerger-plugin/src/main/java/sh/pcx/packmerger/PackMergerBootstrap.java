@@ -1402,7 +1402,12 @@ public class PackMergerBootstrap implements PackMergerApi {
             if (error != null) {
                 Throwable cause = error instanceof java.util.concurrent.CompletionException && error.getCause() != null
                         ? error.getCause() : error;
-                logger.error("Reload failed", cause);
+                if (cause instanceof ConfigManager.UnreadableConfigException unreadable) {
+                    // Not a fault of PackMerger: one line naming the file, the line and the column.
+                    logger.warning("Reload failed: " + unreadable.getMessage());
+                } else {
+                    logger.error("Reload failed", cause);
+                }
                 if (sender != null) {
                     send(sender, messageManager.getMessage("reload.failed", "error", String.valueOf(cause.getMessage())));
                 }
@@ -1426,7 +1431,8 @@ public class PackMergerBootstrap implements PackMergerApi {
      * <p>Does not automatically trigger a merge — the calling command handles that separately.</p>
      */
     public void reload() {
-        configManager.load();
+        // A config.yml that is not valid YAML throws here, before anything changed.
+        configManager.reload();
         // Starts or stops the PCX service check to match service:, asking at once for a part switched on.
         ServiceCheck check = serviceCheck;
         if (check != null) check.apply();
@@ -1538,7 +1544,7 @@ public class PackMergerBootstrap implements PackMergerApi {
         reloadConfig();
         getConfig().set("log-level", on ? "debug" : "info");
         saveConfig();
-        configManager.load();
+        configManager.reload();
         logger.setLevel(configManager.getLogLevel());
     }
 

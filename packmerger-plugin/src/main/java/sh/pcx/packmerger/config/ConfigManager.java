@@ -17,10 +17,11 @@ import java.util.logging.Level;
 /**
  * Manages loading and access to all plugin configuration values from {@code config.yml}.
  *
- * <p>All configuration is loaded eagerly into fields on {@link #load()}, so getter calls
- * are simple field accesses with no disk I/O. This class is re-entrant — calling
- * {@link #load()} again (e.g. during a reload) replaces all values atomically from
- * the main thread.</p>
+ * <p>All configuration is loaded eagerly into fields on {@link #load()} (enable) and
+ * {@link #reload()}, so getter calls are simple field accesses with no disk I/O. The files are
+ * read by {@link ConfigFiles}: a config.yml that is not valid YAML never turns into the defaults.
+ * At enable the last config that loaded ({@value ConfigFiles#LAST_GOOD}) is used instead; a
+ * reload leaves the settings in use as they are.</p>
  *
  * <p>If the {@code server-name} field is empty, the server name is auto-detected from
  * {@code server.properties} to support per-server pack configurations on multi-server
@@ -358,24 +359,92 @@ public class ConfigManager {
     }
 
     /**
-     * Loads (or reloads) all configuration values from {@code config.yml}.
+     * Loads all configuration values at enable ({@link ConfigFiles#loadForStartup}).
      *
-     * <p>Saves the default config first if the file doesn't exist, then reads every
-     * field into memory. This method should only be called from the main thread.</p>
+     * <p>Writes the bundled config.yml if there is none, updates an older one, then reads every
+     * field into memory. A config.yml that is not valid YAML does not fail: the settings come
+     * from {@value ConfigFiles#LAST_GOOD} (or the safe defaults) and the console says so.</p>
      */
     public void load() {
-        plugin.saveDefaultConfig();
-        migrate();
+        ConfigFiles.Loaded loaded = ConfigFiles.loadForStartup(plugin.getDataFolder().toPath(), bundledConfig(),
+                this::info, this::warn, this::warn);
+        if (loaded.fallback() != null) {
+            warn("****************************************************************");
+            error(loaded.fallback());
+            warn("****************************************************************");
+        } else {
+            // Keeps plugin.getConfig() equal to the file, for the commands that write it.
+            plugin.reloadConfig();
+        }
+        apply(loaded);
+    }
+
+    /**
+     * Re-reads config.yml ({@code /pm reload} and the commands that change it). When it is not
+     * valid YAML nothing changes: the settings in use stay and nothing is written.
+     *
+     * @throws UnreadableConfigException when config.yml cannot be used; its message says why
+     *                                   and that the settings in use are unchanged
+     */
+    public void reload() {
+        ConfigFiles.Loaded loaded;
+        try {
+            loaded = ConfigFiles.load(plugin.getDataFolder().toPath(), bundledConfig(), this::info, this::warn,
+                    this::warn);
+        } catch (ConfigFiles.Unreadable e) {
+            throw new UnreadableConfigException(unchangedMessage(e.getMessage(), source), e);
+        }
+        ConfigFiles.Source before = source;
         plugin.reloadConfig();
-        FileConfiguration config = plugin.getConfig();
+        apply(loaded);
+        if (before != ConfigFiles.Source.CONFIG) {
+            info("config.yml loads again and is in use (until now the settings came from " + before.fileName()
+                    + "); " + ConfigFiles.LAST_GOOD + " was updated from it.");
+        }
+    }
+
+    /** The reload failure line: why, and that the settings in use stay. */
+    static String unchangedMessage(String why, ConfigFiles.Source inUse) {
+        return why + ". The settings in use are unchanged"
+                + (inUse == ConfigFiles.Source.CONFIG ? "" : " (from " + inUse.fileName() + ")")
+                + "; fix the file and run /pm reload.";
+    }
+
+    /**
+     * Why config.yml cannot be used right now (it is read again), or null when it parses. The
+     * commands that write config.yml refuse while it does not, so it is never overwritten.
+     */
+    public String unreadableProblem() {
+        return ConfigFiles.problem(plugin.getDataFolder().toPath());
+    }
+
+    /** @return where the settings in use came from: config.yml, its last-good copy or the safe defaults */
+    public ConfigFiles.Source getSource() { return source; }
+
+    /** config.yml is not valid YAML, so a reload changed nothing. */
+    public static final class UnreadableConfigException extends RuntimeException {
+        public UnreadableConfigException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+
+    /** Where the settings in use came from. */
+    private volatile ConfigFiles.Source source = ConfigFiles.Source.CONFIG;
+
+    /** Reads every field from {@code loaded}. */
+    private void apply(ConfigFiles.Loaded loaded) {
+        source = loaded.source();
+        FileConfiguration config = loaded.yaml();
 
         // Surface configs written for an older plugin version. Missing keys
         // silently fall back to defaults below; this makes that explicit instead
-        // of invisible. (configs predating this field read as version 0.)
+        // of invisible. (configs predating this field read as version 0.) The file named is the
+        // one the settings were read from (config.last-good.yml when config.yml is broken).
         int configVersion = config.getInt("config-version", 0);
         if (configVersion < CURRENT_CONFIG_VERSION) {
             info(
-                    "config.yml reports version " + configVersion + " (current is " + CURRENT_CONFIG_VERSION
+                    loaded.source().fileName() + " reports version " + configVersion + " (current is "
+                            + CURRENT_CONFIG_VERSION
                             + "); any newly added keys are using their defaults. Review the latest "
                             + "config.yml from the releases page to pick up new options.");
         }
@@ -684,19 +753,13 @@ public class ConfigManager {
         return code;
     }
 
-    /**
-     * Moves keys of an older config.yml to where this version reads them ({@link ConfigMigration}),
-     * keeping a backup. A failure is logged and the file is read as it is.
-     */
-    private void migrate() {
-        java.nio.file.Path file = new java.io.File(plugin.getDataFolder(), "config.yml").toPath();
-        String bundled;
+    /** The config.yml inside the jar: written on first start, the defaults, and where new sections come from. */
+    private String bundledConfig() {
         try (java.io.InputStream in = plugin.getLoader().getResource("config.yml")) {
-            bundled = in == null ? "" : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            return in == null ? "" : new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         } catch (java.io.IOException e) {
-            bundled = "";
+            return "";
         }
-        migrate(file, bundled, this::info, this::warn, this::warn);
     }
 
     /**
@@ -744,6 +807,15 @@ public class ConfigManager {
             log.warning(message);
         } else {
             plugin.getLogger().warning(message);
+        }
+    }
+
+    private void error(String message) {
+        sh.pcx.packmerger.PluginLogger log = plugin.getPluginLogger();
+        if (log != null) {
+            log.error(message);
+        } else {
+            plugin.getLogger().severe(message);
         }
     }
 

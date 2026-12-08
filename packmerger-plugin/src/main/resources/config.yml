@@ -5,6 +5,10 @@
 # where the merged result is uploaded, and how it's distributed to players.
 #
 # After making changes, run /packmerger reload to apply them.
+#
+# If this file is not valid YAML, PackMerger keeps the settings of the last
+# config.yml that loaded (saved as config.last-good.yml), never overwrites this
+# file, and names the line and column of the problem in the console.
 # =============================================================================
 
 # Config schema version. Do not edit by hand. A config.yml of an older version

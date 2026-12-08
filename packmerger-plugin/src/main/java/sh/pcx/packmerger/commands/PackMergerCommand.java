@@ -633,6 +633,7 @@ public class PackMergerCommand {
 
     /** {@code /pm verbose on|off} — set log-level to debug/info and save it to config.yml. */
     private int handleVerboseSet(CommandInvocation ctx, boolean on) {
+        if (!configWritable(ctx.sender())) return 0;
         plugin.setVerbose(on);
         plugin.send(ctx.sender(), plugin.getMessageManager().getMessage(
                 on ? "verbose.enabled" : "verbose.disabled"));
@@ -931,6 +932,17 @@ public class PackMergerCommand {
         return 1;
     }
 
+    /**
+     * False, with a message, while config.yml is not valid YAML: the commands that save a
+     * setting into it would otherwise write the settings in memory over the admin's file.
+     */
+    private boolean configWritable(CommandSender sender) {
+        String problem = plugin.getConfigManager().unreadableProblem();
+        if (problem == null) return true;
+        plugin.send(sender, plugin.getMessageManager().getMessage("config-unreadable", "error", problem));
+        return false;
+    }
+
     /** {@code /pm profile switch <name>} — activate a profile and re-merge. */
     private int handleProfileSwitch(CommandInvocation ctx) {
         CommandSender sender = ctx.sender();
@@ -942,9 +954,10 @@ public class PackMergerCommand {
                     + String.join(", ", profiles.keySet()) + "</white>"));
             return 0;
         }
+        if (!configWritable(sender)) return 0;
         plugin.getConfig().set("active-profile", name);
         plugin.saveConfig();
-        plugin.getConfigManager().load();
+        plugin.getConfigManager().reload();
         plugin.send(sender, MINI.deserialize("<green>Switched to profile <white>" + name + "</white></green>"));
         plugin.send(sender, MINI.deserialize("<gray>Triggering merge with new profile…</gray>"));
         plugin.mergeAndUpload(sender);
@@ -1024,9 +1037,10 @@ public class PackMergerCommand {
         // returned and the mutation was computed from), so write the change there.
         String activeProfile = plugin.getConfigManager().getActiveProfile();
         String key = activeProfile != null ? "profiles." + activeProfile + ".priority" : "priority";
+        if (!configWritable(sender)) return;
         plugin.getConfig().set(key, updated);
         plugin.saveConfig();
-        plugin.getConfigManager().load();
+        plugin.getConfigManager().reload();
         plugin.send(sender, MINI.deserialize("<green>Priority updated:</green> <gray>" + what + "</gray>"));
         plugin.send(sender, MINI.deserialize("<gray>Triggering merge with new priority…</gray>"));
         plugin.mergeAndUpload(sender);
