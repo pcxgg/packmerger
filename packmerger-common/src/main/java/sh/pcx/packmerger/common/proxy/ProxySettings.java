@@ -135,9 +135,21 @@ public record ProxySettings(PackInfo staticPack, boolean required, String prompt
         } catch (IOException e) {
             warn.accept("could not read or update " + file + " (" + e.getMessage() + "); using defaults");
         }
+        return read(props, warn, env);
+    }
 
+    /** The settings in {@code props}, as {@link #load} reads them from the file. */
+    static ProxySettings read(Properties props, Consumer<String> warn, Function<String, String> env) {
         String url = props.getProperty("url", "").trim();
         String sha1 = props.getProperty("sha1", "").trim();
+        if (!url.isEmpty() && !isHttpUrl(url)) {
+            warn.accept("url is '" + url + "' in " + FILE_NAME + ", which is not an http:// or https:// link; "
+                    + "clients cannot download a pack from it");
+        }
+        if (!sha1.isEmpty() && !sha1.matches("(?i)[0-9a-f]{40}")) {
+            warn.accept("sha1 is '" + sha1 + "' in " + FILE_NAME + ", which is not a SHA-1 (40 hexadecimal digits); "
+                    + "clients cannot check the download against it");
+        }
         String secretRaw = props.getProperty("secret", "");
         for (String var : Secrets.missingVariables(secretRaw, env)) {
             warn.accept("secret refers to environment variable " + var + ", which is not set");
@@ -147,13 +159,32 @@ public record ProxySettings(PackInfo staticPack, boolean required, String prompt
                 .collect(Collectors.toUnmodifiableSet());
         return new ProxySettings(
                 new PackInfo(url.isEmpty() ? null : url, sha1.isEmpty() ? null : sha1),
-                Boolean.parseBoolean(props.getProperty("required", "false").trim()),
+                bool(props, "required", false, warn),
                 props.getProperty("prompt", ""),
                 Secrets.resolve(secretRaw, env),
                 secretRaw,
                 Mode.parse(props.getProperty("mode"), warn),
                 acceptFrom,
-                Boolean.parseBoolean(props.getProperty("resend-on-update", "true").trim()));
+                bool(props, "resend-on-update", true, warn));
+    }
+
+    /** {@code true} or {@code false} (any case); anything else is reported and the default used. */
+    private static boolean bool(Properties props, String key, boolean def, Consumer<String> warn) {
+        String raw = props.getProperty(key, String.valueOf(def)).trim();
+        if (raw.equalsIgnoreCase("true")) return true;
+        if (raw.equalsIgnoreCase("false")) return false;
+        warn.accept(key + " is '" + raw + "' in " + FILE_NAME + ", which is not true or false; using " + def);
+        return def;
+    }
+
+    private static boolean isHttpUrl(String url) {
+        try {
+            java.net.URI uri = new java.net.URI(url);
+            return ("http".equalsIgnoreCase(uri.getScheme()) || "https".equalsIgnoreCase(uri.getScheme()))
+                    && uri.getHost() != null;
+        } catch (java.net.URISyntaxException e) {
+            return false;
+        }
     }
 
     /** Redacts the secret: records print every component by default. */

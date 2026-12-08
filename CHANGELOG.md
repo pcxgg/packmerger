@@ -47,6 +47,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Remote packs with `refresh: "on-reload"` were not fetched at startup, and `on-startup` packs were fetched again on every `/pm reload`. `on-reload` packs are now fetched on startup and on reload, `on-startup` packs on startup only, as documented.
 - `/pm apply` sent nothing while `distribution.enabled` was false, yet replied that the pack was sent. It now sends the pack; `distribution.enabled: false` turns off only the automatic sends, as the config comment says.
 - A `config.yml` value of the wrong kind (a word where a number or `true`/`false` belongs, one value where a list belongs, a value where a section belongs, or the other way round) was quietly replaced by the default. The console now names each such key and what it should be, at start-up and on `/pm reload`.
+- The proxy plugins' `config.properties`: `required` and `resend-on-update` read anything but `true` as `false`. Another value is now reported and the default used (`resend-on-update` stays on). A `url` that is not an http(s) link and a `sha1` that is not 40 hexadecimal digits are reported too.
 - Work that finished while PackMerger was being disabled (a merge, an upload, a remote fetch) could throw when it scheduled its follow-up task, since the server refuses tasks from a disabled plugin. The task is now dropped instead, on Paper, Folia and Spigot alike. On Paper and Folia a task for a player who has just left no longer runs for them, as on Spigot.
 
 ## [1.3.1] - Unreleased
