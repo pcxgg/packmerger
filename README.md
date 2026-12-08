@@ -936,7 +936,7 @@ PackMerger is free and open source. If it is useful on your server, a donation h
 maintained.
 
 <p align="center">
-  <a href="https://www.paypal.com/donate/?hosted_button_id=LU5GCGRG985YY"><img src="https://raw.githubusercontent.com/pcxgg/branding/main/packmerger/branding/DONATE.png" alt="Support development: donate with PayPal" width="300"></a>
+  <a href="https://donate.pcx.sh"><img src="https://raw.githubusercontent.com/pcxgg/branding/main/packmerger/branding/DONATE.png" alt="Support development: donate with PayPal" width="300"></a>
 </p>
 
 ## Also from PCX
