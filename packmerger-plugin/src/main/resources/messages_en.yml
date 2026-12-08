@@ -127,3 +127,48 @@ service-incompatible: "<red>PackMerger {version} does not support Minecraft {min
 # fix, {url}: the documentation.
 service-unsafe: "<red>PackMerger {version} has a known problem: {reason}. Update to {fixed}. <gray>{url}"
 service-unsafe-unfixed: "<red>PackMerger {version} has a known problem: {reason}. There is no fix yet. <gray>{url}"
+# The service could not be asked. {error}: why.
+service-unreachable: "<red>The PCX service could not be reached ({error}); try again later."
+# A command that needs the PCX service while its switch is off. {setting}: the switch in config.yml.
+service-off: "<red>This needs the PCX service, which is switched off in config.yml ({setting})."
+
+# {version}: the running one.
+changelog-header: "<gold><bold>PackMerger</bold> releases</gold> <gray>(this server runs {version})"
+# {version}, {date}: when it was released.
+changelog-release: "<yellow>{version}</yellow> <gray>{date}"
+# {note}: one line of the release notes.
+changelog-note: "<gray> - {note}"
+changelog-empty: "<gray>No releases are listed yet."
+
+# {code}: the language code.
+language-downloading: "<gray>Downloading the <white>{code}</white> messages..."
+# {file}: the messages file, {code}.
+language-saved: "<green>Saved <white>{file}</white>. To use it, set <white>language: \"{code}\"</white> in config.yml and run <white>/pm reload</white>."
+language-saved-current: "<green>Saved <white>{file}</white>. Run <white>/pm reload</white> to use it."
+# {backup}: where the edited copy was kept.
+language-backup: "<yellow>The file had been edited; your copy is kept as <white>{backup}</white>."
+language-unchanged: "<gray>{file} is already up to date."
+language-english: "<yellow>English is built in; there is nothing to download."
+# {code}, {error}: why.
+language-failed: "<red>The <white>{code}</white> messages could not be downloaded: {error}"
+
+report-header: "<gold>This error report would be sent to the PackMerger author:"
+# {plugin}, {version}, {platform}, {minecraft}, {java}: what the report says about the server.
+report-summary: "<gray>{plugin} {version} on {platform}, Minecraft {minecraft}, Java {java}"
+# {error}: the first line of the last error, {lines}: how many lines it has.
+report-error: "<gray>Error: <white>{error}</white> ({lines} lines)"
+# {lines}: how many lines of config.yml go with it.
+report-config: "<gray>config.yml: <white>{lines}</white> lines, with passwords, addresses and links stripped"
+# {notes}: what you added.
+report-notes: "<gray>Your notes: <white>{notes}"
+# {file}: where the full text is.
+report-file: "<gray>Every line that would be sent is in <white>{file}</white>."
+report-confirm: "<yellow>Run <white>/pm report confirm</white> within 5 minutes to send it. Nothing is sent otherwise."
+report-nothing-pending: "<red>No report is waiting; run <white>/pm report [notes]</white> first."
+report-sending: "<gray>Sending the report..."
+# {url}: the report's private link.
+report-sent: "<green>Report sent: <white>{url}</white> (kept 30 days; anyone with the link can read it)."
+# {seconds}: how long to wait.
+report-rate-limited: "<red>Too many reports are being sent right now; try again in {seconds} seconds."
+# {error}: why.
+report-failed: "<red>The report could not be sent: {error}"

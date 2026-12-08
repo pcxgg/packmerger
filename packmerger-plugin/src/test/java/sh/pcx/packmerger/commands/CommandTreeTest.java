@@ -32,7 +32,8 @@ class CommandTreeTest {
                 "fetch remote1", "profile", "profile list", "profile switch survival", "priority list",
                 "priority up base", "priority down base", "priority top base", "priority bottom base",
                 "priority set base 3", "lint", "lint 2", "diff", "diff 3", "preview", "preview Steve", "preview confirm",
-                "preview cancel")) {
+                "preview cancel", "changelog", "language download de", "report", "report confirm",
+                "report it fails after a reload")) {
             assertInstanceOf(CommandParser.Match.class, parse(line), line);
         }
     }
@@ -40,7 +41,8 @@ class CommandTreeTest {
     @Test
     void incompleteCommandsDoNotRun() {
         for (String line : List.of("", "priority", "priority up", "priority set base", "profile switch",
-                "priority set base 0", "lint 0", "diff 0")) {
+                "priority set base 0", "lint 0", "diff 0", "language",
+                "language download")) {
             assertInstanceOf(CommandParser.Failure.class, parse(line), line);
         }
     }

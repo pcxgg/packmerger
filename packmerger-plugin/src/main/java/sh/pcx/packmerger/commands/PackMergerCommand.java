@@ -48,6 +48,9 @@ public class PackMergerCommand {
     /** Reference to the owning plugin for component access. */
     private final PackMergerBootstrap plugin;
 
+    /** {@code changelog}, {@code language download} and {@code report}: the PCX service commands. */
+    private sh.pcx.packmerger.service.ServiceCommands service;
+
     /**
      * Creates the command handler. {@link #spec()} is the tree to register.
      *
@@ -55,6 +58,31 @@ public class PackMergerCommand {
      */
     public PackMergerCommand(PackMergerBootstrap plugin) {
         this.plugin = plugin;
+    }
+
+    /** The PCX service commands, made on first use. */
+    private synchronized sh.pcx.packmerger.service.ServiceCommands service() {
+        if (service == null) {
+            service = new sh.pcx.packmerger.service.ServiceCommands(plugin::getService,
+                    () -> plugin.getConfigManager().getServiceSettings(), () -> plugin.getConfigManager().getLanguage(),
+                    plugin.getDataFolder().toPath(), plugin.getErrorReports(),
+                    () -> new sh.pcx.packmerger.service.ErrorReports.Environment(
+                            sh.pcx.packmerger.pcxapi.ServiceClient.PLUGIN_ID, plugin.getPlatform().pluginVersion(),
+                            plugin.getPlatform().name() + " " + Bukkit.getVersion(), plugin.minecraftVersion(),
+                            System.getProperty("java.version", "unknown")),
+                    task -> plugin.scheduler().runAsync(task));
+        }
+        return service;
+    }
+
+    /** Sends {@code sender} the answers of a PCX service command. */
+    private sh.pcx.packmerger.service.ServiceCommands.Reply replyTo(CommandSender sender) {
+        return (key, placeholders) -> plugin.send(sender, plugin.getMessageManager().getMessage(key, placeholders));
+    }
+
+    /** Who prepared a report: a player's UUID, or "console" for everyone else. */
+    private static String requester(CommandSender sender) {
+        return sender instanceof Player player ? player.getUniqueId().toString() : "console";
     }
 
     /**
@@ -75,7 +103,10 @@ public class PackMergerCommand {
      *   ├── inspect [collisions|export|&lt;pack&gt;]
      *   ├── fetch [alias]
      *   ├── profile [list|switch &lt;name&gt;]
-     *   └── priority list|up|down|top|bottom &lt;pack&gt;|set &lt;pack&gt; &lt;position&gt;
+     *   ├── priority list|up|down|top|bottom &lt;pack&gt;|set &lt;pack&gt; &lt;position&gt;
+     *   ├── changelog — the recent PackMerger releases (PCX service)
+     *   ├── language download &lt;code&gt; — a translation of the messages (PCX service)
+     *   └── report [notes]|confirm — an error report, shown first, sent on confirm (PCX service)
      * </pre>
      */
     public CommandSpec spec() {
@@ -144,7 +175,30 @@ public class PackMergerCommand {
                         .then(CommandNode.literal("switch")
                                 .then(CommandNode.argument("name", CommandNode.ArgType.STRING)
                                         .executes(this::handleProfileSwitch))))
-                .then(priority);
+                .then(priority)
+                .then(CommandNode.literal("changelog").executes(ctx -> {
+                    service().changelog(replyTo(ctx.sender()), plugin.getPlatform().pluginVersion());
+                    return 1;
+                }))
+                .then(CommandNode.literal("language")
+                        .then(CommandNode.literal("download")
+                                .then(CommandNode.argument("code", CommandNode.ArgType.STRING).executes(ctx -> {
+                                    service().languageDownload(replyTo(ctx.sender()), ctx.string("code"));
+                                    return 1;
+                                }))))
+                .then(CommandNode.literal("report")
+                        .executes(ctx -> {
+                            service().report(replyTo(ctx.sender()), requester(ctx.sender()), "");
+                            return 1;
+                        })
+                        .then(CommandNode.literal("confirm").executes(ctx -> {
+                            service().confirm(replyTo(ctx.sender()), requester(ctx.sender()));
+                            return 1;
+                        }))
+                        .then(CommandNode.argument("notes", CommandNode.ArgType.TEXT).executes(ctx -> {
+                            service().report(replyTo(ctx.sender()), requester(ctx.sender()), ctx.string("notes"));
+                            return 1;
+                        })));
         return new CommandSpec(root, List.of("pm"), "packmerger.admin", "PackMerger admin commands");
     }
 

@@ -31,6 +31,24 @@ class CommandParserTest {
     }
 
     @Test
+    void aTextArgumentTakesTheRestOfTheLine() {
+        CommandNode root = CommandNode.literal("pm")
+                .then(CommandNode.literal("report").executes(OK)
+                        .then(CommandNode.literal("confirm").executes(OK))
+                        .then(CommandNode.argument("notes", CommandNode.ArgType.TEXT).executes(OK)));
+        java.util.function.Function<String[], CommandParser.Result> parse =
+                args -> CommandParser.parse(root, "pm", CommandParser.tokenize(args));
+
+        CommandParser.Match match = assertInstanceOf(CommandParser.Match.class,
+                parse.apply(new String[] {"report", "fails", "after", "\"a", "reload\""}));
+        assertEquals("fails after \"a reload\"", match.values().get("notes"));
+        CommandParser.Match confirm = assertInstanceOf(CommandParser.Match.class,
+                parse.apply(new String[] {"report", "confirm"}));
+        assertTrue(confirm.values().isEmpty(), "a literal wins over the text");
+        assertInstanceOf(CommandParser.Match.class, parse.apply(new String[] {"report"}));
+    }
+
+    @Test
     void tokenizeKeepsQuotedStringsTogether() {
         assertEquals(List.of("inspect", "\"my pack\""), CommandParser.tokenize(new String[] {"inspect", "\"my", "pack\""}));
         assertEquals(List.of("a", "b"), CommandParser.tokenize(new String[] {"a", "", "b"}));

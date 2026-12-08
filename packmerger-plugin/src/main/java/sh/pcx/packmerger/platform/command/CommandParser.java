@@ -12,7 +12,8 @@ import java.util.function.Function;
  * platforms without Brigadier (Spigot). Paper hands the same tree to Brigadier instead.
  *
  * <p>Literals match case-insensitively and win over arguments. A {@code STRING} argument
- * is one word or a double-quoted string; an {@code INTEGER} must parse and respect its
+ * is one word or a double-quoted string; a {@code TEXT} argument takes every remaining word, joined
+ * by single spaces, and ends the command; an {@code INTEGER} must parse and respect its
  * lower bound; a {@code PLAYER} argument is kept as typed and resolved by the platform.</p>
  */
 public final class CommandParser {
@@ -25,7 +26,7 @@ public final class CommandParser {
     /**
      * The command ends at {@code node}.
      *
-     * @param values argument values by name: {@code String} for STRING and PLAYER,
+     * @param values argument values by name: {@code String} for STRING, TEXT and PLAYER,
      *               {@code Integer} for INTEGER
      */
     public record Match(CommandNode node, Map<String, Object> values) implements Result {}
@@ -76,7 +77,8 @@ public final class CommandParser {
         CommandNode node = root;
         StringBuilder path = new StringBuilder("/").append(label);
         Map<String, Object> values = new LinkedHashMap<>();
-        for (String token : tokens) {
+        for (int index = 0; index < tokens.size(); index++) {
+            String token = tokens.get(index);
             CommandNode next = null;
             for (CommandNode child : node.children()) {
                 if (child.kind() == CommandNode.Kind.LITERAL && child.name().equalsIgnoreCase(token)) {
@@ -91,6 +93,10 @@ public final class CommandParser {
                     Object value = null;
                     switch (child.type()) {
                         case STRING -> value = unquote(token);
+                        case TEXT -> {
+                            value = String.join(" ", tokens.subList(index, tokens.size()));
+                            index = tokens.size();
+                        }
                         case PLAYER -> value = token;
                         case INTEGER -> {
                             try {

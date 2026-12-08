@@ -23,7 +23,9 @@ public final class CommandNode {
         /** A whole number not below the node's {@link #min()}. */
         INTEGER,
         /** A player name or selector ({@code @a}, {@code @p}, …); may match several players. */
-        PLAYER
+        PLAYER,
+        /** The rest of the command line, spaces included (Brigadier's {@code greedyString()}); a last node only. */
+        TEXT
     }
 
     private final String name;

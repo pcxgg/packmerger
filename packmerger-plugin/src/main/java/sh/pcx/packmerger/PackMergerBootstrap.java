@@ -175,6 +175,9 @@ public class PackMergerBootstrap implements PackMergerApi {
     /** What the PCX service's answers mean for admins (console and join). */
     private volatile ServiceNotices serviceNotices;
 
+    /** The last error and the error report waiting for its confirm ({@code /pm report}). */
+    private volatile sh.pcx.packmerger.service.ErrorReports errorReports;
+
     /** Packs registered by other plugins through the API, staged into {@code packs/.api-packs/}. */
     private ApiPackManager apiPackManager;
 
@@ -254,6 +257,9 @@ public class PackMergerBootstrap implements PackMergerApi {
 
         // Initialize the colored console logger after config is loaded
         logger = new PluginLogger(this, configManager.getLogLevel());
+        // Remembers the last error for /pm report; sends nothing.
+        errorReports = new sh.pcx.packmerger.service.ErrorReports(getDataFolder().toPath(), System::currentTimeMillis);
+        logger.setErrorReports(errorReports);
 
         // Discord webhook notices (notifications.discord); posts run on the async scheduler.
         discord = sh.pcx.packmerger.notify.DiscordNotifier.http(task -> {
@@ -1528,6 +1534,9 @@ public class PackMergerBootstrap implements PackMergerApi {
 
     /** @return what the PCX service's answers mean for admins; {@code null} before enable. Any thread. */
     public ServiceNotices getServiceNotices() { return serviceNotices; }
+
+    /** @return the last error and the report waiting for its confirm; {@code null} before enable. Any thread. */
+    public sh.pcx.packmerger.service.ErrorReports getErrorReports() { return errorReports; }
 
     /**
      * Asks the PCX service what is new for PackMerger, unless {@code service:} switches every

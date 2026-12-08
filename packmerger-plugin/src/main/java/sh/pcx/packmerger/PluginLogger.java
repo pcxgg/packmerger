@@ -58,6 +58,8 @@ public class PluginLogger {
     private final PackMergerBootstrap plugin;
     private LogLevel minLevel;
     private static final MiniMessage MINI_MESSAGE = MiniMessage.miniMessage();
+    /** Remembers the last error for {@code /pm report}; sends nothing. Null until set. */
+    private volatile sh.pcx.packmerger.service.ErrorReports reports;
 
     /**
      * Creates a new plugin logger with the given minimum log level.
@@ -77,6 +79,18 @@ public class PluginLogger {
      */
     public void setLevel(String level) {
         this.minLevel = LogLevel.fromString(level);
+    }
+
+    /** Where errors are remembered for {@code /pm report} (whatever the log level). */
+    public void setErrorReports(sh.pcx.packmerger.service.ErrorReports reports) {
+        this.reports = reports;
+    }
+
+    private void remember(boolean severe, String message, Throwable throwable) {
+        sh.pcx.packmerger.service.ErrorReports sink = reports;
+        if (sink != null) {
+            sink.remember(severe, message, throwable);
+        }
     }
 
     private boolean isEnabled(LogLevel level) {
@@ -141,6 +155,7 @@ public class PluginLogger {
 
     /** Non-fatal issue warnings with a stack trace. */
     public void warning(String message, Throwable throwable) {
+        remember(false, message, throwable);
         if (!isEnabled(LogLevel.WARNING))
             return;
         log("<yellow>[WARNING]</yellow>", message);
@@ -149,6 +164,7 @@ public class PluginLogger {
 
     /** Failure messages. */
     public void error(String message) {
+        remember(true, message, null);
         if (!isEnabled(LogLevel.ERROR))
             return;
         log("<red>[ERROR]</red>", message);
@@ -156,6 +172,7 @@ public class PluginLogger {
 
     /** Failure messages with a stack trace. */
     public void error(String message, Throwable throwable) {
+        remember(true, message, throwable);
         if (!isEnabled(LogLevel.ERROR))
             return;
         log("<red>[ERROR]</red>", message);

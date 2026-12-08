@@ -11,7 +11,7 @@ public interface CommandInvocation {
     /** @return who ran the command (a player, the console, a command block, …) */
     CommandSender sender();
 
-    /** @return the value of a {@link CommandNode.ArgType#STRING} argument */
+    /** @return the value of a {@link CommandNode.ArgType#STRING} or {@link CommandNode.ArgType#TEXT} argument */
     String string(String name);
 
     /** @return the value of a {@link CommandNode.ArgType#INTEGER} argument */
