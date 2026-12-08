@@ -7,10 +7,10 @@
 # After making changes, run /packmerger reload to apply them.
 # =============================================================================
 
-# Config schema version. Do not edit by hand. PackMerger logs a notice on
-# startup if this is older than the plugin expects, so you know to review the
-# latest config.yml for newly added options. Missing keys always fall back to
-# safe defaults, so upgrades never break — this is purely informational.
+# Config schema version. Do not edit by hand. A config.yml of an older version
+# is updated on start-up: moved keys are rewritten, every other line and comment
+# stays, and the previous file is kept as config.v<version>-backup.yml. Options
+# the file does not list use their defaults.
 config-version: 12
 
 # =============================================================================
@@ -29,7 +29,6 @@ server-name: ""
 # Language of the messages. English uses messages_en.yml; another language uses
 # messages_<language>.yml in this folder. A translation can be downloaded with
 # /pm language download <code>. Messages missing from a translation are shown in English.
-# ADDED in config-version 12.
 language: "en"
 
 # =============================================================================
@@ -64,7 +63,7 @@ priority:
 #   "on-reload"  — fetch on startup AND on /pm reload
 #   "manual"     — only fetch on /pm fetch <alias>
 #
-# schedule (optional, ADDED in config-version 10) re-fetches the pack on its own,
+# schedule (optional) re-fetches the pack on its own,
 # on top of the refresh policy, and merges only when the downloaded zip has
 # different bytes (a 304, a matching sha256 pin or the same bytes again cause no
 # merge). Either an interval counted from the previous check:
@@ -89,7 +88,7 @@ priority:
 # specific release tag in the URL when possible, and set 'sha256' to pin the
 # exact zip.
 #
-# sha256 (optional, ADDED in config-version 10): the SHA-256 the downloaded zip
+# sha256 (optional): the SHA-256 the downloaded zip
 # must have (64 hex digits; a "sha256:" prefix is accepted). A download with
 # another hash is discarded and logged; a cached copy with another hash (after
 # you change the pin) is never merged: it is set aside as <alias>.zip.unpinned,
@@ -249,8 +248,7 @@ plugin-packs:
 #
 # When active-profile names a defined profile, its priority + server-packs
 # shadow the root-level keys above. When active-profile is empty or the
-# profiles section is absent, PackMerger uses the root-level keys as before.
-# This is fully backwards-compatible with 1.0.x configs.
+# profiles section is absent, PackMerger uses the root-level keys.
 #
 # Default: profiles: {} (not in use; root-level priority/server-packs apply)
 active-profile: ""
@@ -318,13 +316,9 @@ merge:
   #               and a blockstate's "multipart" when both files use multipart.
   #               This never builds a hybrid, e.g. an item/generated model that
   #               inherits another pack's 3D "elements".
-  #   deep        The behaviour before config-version 4: a key-by-key deep merge
-  #               (higher priority wins per key), plus the same overrides/multipart
-  #               concatenation. Use it only if you relied on two packs filling in
-  #               different keys of the same model.
-  #
-  # CHANGED in config-version 4: the default was "deep" before. Configs without
-  # this key now get whole-file; add "model-policy: deep" to keep the old result.
+  #   deep        A key-by-key deep merge (higher priority wins per key), plus the
+  #               same overrides/multipart concatenation. Use it only if you rely on
+  #               two packs filling in different keys of the same model.
   #
   # Item definitions (assets/<ns>/items/*.json, 1.21.4+) are not affected by this
   # setting: they are combined only when both files dispatch on the same property
@@ -368,7 +362,7 @@ merge:
     # The three switches below shrink the merged output. All are off by default,
     # and the zip stays deterministic with any of them on (the same input gives
     # the same SHA-1). The console prints what each merge saved
-    # ("Output optimisation: ..."). ADDED in config-version 9.
+    # ("Output optimisation: ...").
 
     # Rewrite every .json and .mcmeta file without whitespace. The parsed content
     # is unchanged; a file that is not strict JSON is left exactly as it was.
@@ -406,8 +400,6 @@ merge:
   # left out of the merge as a whole (never half-applied): the console names the
   # pack, the cap and the file, /pm merge tells the sender, and the remaining
   # packs are still merged. Sizes are uncompressed sizes. 0 disables a cap.
-  #
-  # ADDED in config-version 7. Configs without this section use the defaults.
   limits:
     # Largest single file inside a pack, in megabytes.
     #
@@ -552,7 +544,7 @@ upload:
     # RCON is enabled) or query.port (when query is enabled).
     #
     # Valid values: -1, or 1-65535
-    # Default: -1 (was 8080 before config-version 4; an explicit port is kept)
+    # Default: -1
     port: -1
 
     # The complete public URL players download the pack from. Used as-is:
@@ -689,8 +681,8 @@ upload:
     # delete the objects THIS server uploaded beyond its latest N. Objects other
     # servers (or anything else) put in the bucket are never touched, and neither
     # is the object behind the pack currently offered to players. The list of
-    # uploads is kept in cache/s3-uploads.json; objects uploaded before 1.3.1 are
-    # not in it and are left for you to clean up.
+    # uploads is kept in cache/s3-uploads.json; objects that are not in it are
+    # left for you to clean up.
     # Set to 0 to disable (unbounded growth).
     retention:
       keep-latest: 5
@@ -739,8 +731,7 @@ distribution:
   # PackMerger sends its pack under one stable UUID per server (derived from
   # server-name; with proxy-notify on, the network UUID the PackMerger proxy plugin
   # uses), so sending it again always replaces PackMerger's own pack and never
-  # stacks a second copy. Packs from a proxy or other plugins are never removed
-  # (before 1.3.0, false cleared ALL of the player's server packs).
+  # stacks a second copy. Packs from a proxy or other plugins are never removed.
   #   false — PackMerger first removes its own previous pack, then sends the new one
   #   true  — PackMerger only sends; the client swaps its pack in place (same UUID)
   #
@@ -759,9 +750,8 @@ distribution:
 
   # The pack is sent on every join. The client drops server packs when it
   # disconnects, and it caches downloads by SHA-1, so an unchanged pack is applied
-  # from the client's cache without downloading again. (The old "cache" section,
-  # which skipped the send on rejoin and left players without the pack, was removed
-  # in 1.3.0; delete it from older configs.)
+  # from the client's cache without downloading again. A "cache" section under
+  # distribution is not used and can be deleted.
   #
   # Players who join before the first pack is ready are sent it automatically as
   # soon as it is published, whatever on-new-pack.action says.
@@ -778,11 +768,9 @@ distribution:
   # API (Spigot, Paper before 1.21.7), when the client's download fails or times
   # out, and for every later send (new packs, /pm apply, /pm reload, retries).
   # Not used while proxy-handshake (below) is on: the proxy delivers then.
-  #
-  # ADDED in config-version 8.
   configuration-phase:
     # Valid values: true, false
-    # Default: false (the pack is sent after join, as before)
+    # Default: false (the pack is sent after join)
     enabled: false
     # Longest time the connection waits for the client's answer, in seconds.
     # Large packs on slow connections need longer.
@@ -832,7 +820,6 @@ distribution:
   #       protocols: "765"       # 1.20.3 / 1.20.4
   #       pack-format: 22
   #
-  # ADDED in config-version 8.
   # Default: {} (off)
   variants: {}
 
@@ -918,8 +905,6 @@ distribution:
   # Needs proxy-secret (unsigned acknowledgements are ignored). While it is on, the
   # join-time send waits for timeout-ticks (or join-delay-ticks, if longer), and
   # configuration-phase delivery is not used.
-  #
-  # ADDED in config-version 8.
   proxy-handshake:
     # Valid values: true, false
     # Default: false
@@ -962,12 +947,12 @@ bedrock:
   # are item models: plugins put them on an item with the item_model component,
   # and the pack does not say which item. Geyser maps item models per Java item,
   # so each one is mapped under these items. List every material your item
-  # plugins use for custom items. ADDED in config-version 11.
+  # plugins use for custom items.
   # Default: [minecraft:paper]
   item-model-base-items:
     - minecraft:paper
   # Per item model, the Java items to map it under instead of the list above.
-  # ADDED in config-version 11. Example:
+  # Example:
   #   item-model-base-item-overrides:
   #     "nexo:ruby_sword": [minecraft:diamond_sword]
   item-model-base-item-overrides: {}
@@ -975,7 +960,7 @@ bedrock:
   # only where the result keeps the model's look: one texture, no face UV
   # rotation, single-axis element rotation, a static texture. Java display
   # transforms (in-hand position) are not converted. Others are skipped and
-  # listed with bedrock.debug. ADDED in config-version 11. Default: true
+  # listed with bedrock.debug. Default: true
   convert-3d: true
   # Verbose per-item conversion logging (lists every item/model that was skipped).
   debug: false
@@ -1058,7 +1043,7 @@ validation:
 
   # Index of the vanilla client's assets for the running Minecraft version, so
   # "minecraft:" references can be checked (by validation after every merge and
-  # by /pm lint) instead of assumed to exist. ADDED in config-version 9.
+  # by /pm lint) instead of assumed to exist.
   vanilla-assets:
     # On first use for a Minecraft version, PackMerger reads Mojang's version
     # manifest, streams that version's client jar from Mojang's servers (about
@@ -1083,7 +1068,7 @@ validation:
   # /pm lint checks the merged pack for font codepoint collisions, invalid file
   # names, missing models, textures and sounds (sounds.json), textures outside
   # the block/item atlas, and oversized textures. It runs only when you ask; the report is also
-  # written to output/lint-report.txt. ADDED in config-version 9.
+  # written to output/lint-report.txt.
   lint:
     # Largest texture width or height, in pixels, before /pm lint reports it.
     # An animated texture's height (its frame strip) is not checked.
@@ -1115,7 +1100,7 @@ log-level: "info"
 # Notifications (optional)
 # =============================================================================
 
-# Posts operator notices to a Discord webhook. ADDED in config-version 10.
+# Posts operator notices to a Discord webhook.
 # Off by default; nothing is sent until enabled: true and webhook-url are set.
 #
 # Events (each true/false):
@@ -1169,7 +1154,7 @@ notifications:
 # PackMerger. Nothing about this server is sent, nothing is downloaded or installed on its
 # own, and when the service cannot be reached nothing changes. What it says is logged in the
 # console, and players with the packmerger.service permission are told when they join.
-# More: https://docs.pcx.sh/packmerger/ (ADDED in config-version 12; replaces update-check)
+# More: https://docs.pcx.sh/packmerger/
 service:
   # Off: PackMerger never contacts the service (the commands below say so).
   enabled: true

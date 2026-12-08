@@ -70,7 +70,7 @@ class ConfigMigrationTest {
         String text = Files.readString(file);
         assertTrue(text.contains("# My own comment."), text);
         assertTrue(text.contains("api.pcx.sh"), "the service section brings its comments:\n" + text);
-        assertEquals(1, result.notes().size(), result.notes().toString());
+        assertEquals(2, result.notes().size(), result.notes().toString());
         assertFalse(Files.exists(folder.resolve("config.yml.migrating")));
     }
 
@@ -139,20 +139,76 @@ class ConfigMigrationTest {
                 .anyMatch(note -> note.contains("https://mirror.example/v.json")));
 
         Path again = write(V11.formatted("true").replace("pcxgg/packmerger/master", "PCX-Network/PackMerger/main"));
-        assertEquals(1, ConfigMigration.migrate(again, bundled()).notes().size(), "an old default is not news");
+        assertTrue(ConfigMigration.migrate(again, bundled()).notes().stream()
+                .noneMatch(note -> note.contains("no longer used")), "an old default is not news");
     }
 
     @Test
-    void anOlderConfigKeepsItsVersionSoTheOlderConfigNoticeStillShows() throws Exception {
+    void anOlderConfigWithUpdateCheckIsBroughtToTheCurrentVersion() throws Exception {
         Path file = write("config-version: 8\nupdate-check:\n  enabled: true\n");
 
         ConfigMigration.Result result = ConfigMigration.migrate(file, bundled());
 
         assertEquals("config.v8-backup.yml", result.backup());
+        assertEquals("config-version: 8\nupdate-check:\n  enabled: true\n",
+                Files.readString(folder.resolve("config.v8-backup.yml")));
         YamlConfiguration now = read(file);
-        assertEquals(8, now.getInt("config-version"));
+        assertEquals(ConfigMigration.CURRENT, now.getInt("config-version"));
         assertTrue(now.getBoolean("service.enabled"));
         assertFalse(now.contains("update-check"));
+        assertTrue(result.notes().stream().anyMatch(note -> note.contains("config-version 8 is now 12")),
+                result.notes().toString());
+    }
+
+    @Test
+    void anOlderConfigWithoutUpdateCheckIsBroughtToTheCurrentVersion() throws Exception {
+        String old = "# Mine.\nconfig-version: 10   # do not touch\nserver-name: \"lobby\"\n";
+        Path file = write(old);
+
+        ConfigMigration.Result result = ConfigMigration.migrate(file, bundled());
+
+        assertEquals("config.v10-backup.yml", result.backup());
+        assertEquals(old, Files.readString(folder.resolve("config.v10-backup.yml")));
+        assertEquals("# Mine.\nconfig-version: 12   # do not touch\nserver-name: \"lobby\"\n", Files.readString(file));
+        assertFalse(ConfigMigration.migrate(file, bundled()).migrated(), "once is enough");
+    }
+
+    @Test
+    void aVersion11ConfigWithoutUpdateCheckIsBroughtToTheCurrentVersion() throws Exception {
+        Path file = write("config-version: 11\nlog-level: info\n");
+
+        assertEquals("config.v11-backup.yml", ConfigMigration.migrate(file, bundled()).backup());
+        assertEquals("config-version: 12\nlog-level: info\n", Files.readString(file));
+    }
+
+    @Test
+    void aConfigFromBeforeConfigVersionGetsTheLine() throws Exception {
+        Path file = write("# Old.\n\nserver-name: \"lobby\"\nupdate-check:\n  enabled: false\n");
+
+        ConfigMigration.Result result = ConfigMigration.migrate(file, bundled());
+
+        assertEquals("config.v0-backup.yml", result.backup());
+        YamlConfiguration now = read(file);
+        assertEquals(ConfigMigration.CURRENT, now.getInt("config-version"));
+        assertEquals("lobby", now.getString("server-name"));
+        assertFalse(now.getBoolean("service.enabled", true));
+        assertTrue(Files.readString(file).startsWith("# Old.\n\nconfig-version: 12\n\nserver-name:"),
+                Files.readString(file));
+    }
+
+    @Test
+    void aFailedWriteLeavesNoBackupOrTemporaryFile() throws Exception {
+        Path file = write(V11.formatted("true"));
+        Files.createDirectories(folder.resolve("config.yml.migrating").resolve("in-the-way"));
+
+        try {
+            ConfigMigration.migrate(file, bundled());
+        } catch (java.io.IOException expected) {
+            // the temporary file cannot be written
+        }
+
+        assertFalse(Files.exists(folder.resolve("config.v11-backup.yml")));
+        assertEquals(V11.formatted("true"), Files.readString(file));
     }
 
     @Test

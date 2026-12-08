@@ -15,8 +15,9 @@ import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
- * Rewrites a {@code config.yml} whose keys moved, before it is read. Each step goes from one
- * {@code config-version} to the next; the file as it was is kept as
+ * Brings a {@code config.yml} of an older {@code config-version} to the current one, before it is
+ * read: keys that moved are rewritten and the version number is set. Options added since the
+ * file's version are not written into it; they use their defaults. The file as it was is kept as
  * {@code config.v<version>-backup.yml} (never overwritten: a later one of the same version gets
  * {@code -backup-1}, {@code -backup-2}, ...), and the new file is written to a temporary file and
  * moved into place. The steps edit the text line by line, so every comment and value the admin
@@ -29,10 +30,13 @@ import java.util.regex.Pattern;
  *   <li>11 to 12: {@code update-check} (a file on GitHub) is replaced by the {@code service}
  *   section (the PCX service at api.pcx.sh). {@code update-check.enabled: false} becomes
  *   {@code service.enabled: false}, so a server that did not want the call still makes none;
- *   {@code update-check.url} has no successor. A config older than 11 that still has
- *   {@code update-check} gets the same change but keeps its version number, so the
- *   older-config notice still names it.</li>
+ *   {@code update-check.url} has no successor. Any older config with {@code update-check}
+ *   gets the same change.</li>
+ *   <li>Before 11: no key moved; options added since then use their defaults.</li>
  * </ul>
+ *
+ * <p>A file without {@code config-version} (written before it existed) counts as version 0
+ * and gets the line.</p>
  *
  * <p>Blocking file work.</p>
  */
@@ -54,7 +58,8 @@ public final class ConfigMigration {
             "https://raw\\.githubusercontent\\.com/(?i:pcxgg|PCX-Network)/(?i:packmerger)/[^/]+/versions\\.json");
 
     private static final Result NOTHING = new Result(null, List.of());
-    private static final Pattern VERSION_LINE = Pattern.compile("^config-version:\\s*\\d+");
+    /** The {@code config-version} line; group 1 is a comment after the value. */
+    private static final Pattern VERSION_LINE = Pattern.compile("^config-version\\s*:[^#]*?(\\s+#.*)?$");
 
     private ConfigMigration() {
     }
@@ -76,38 +81,69 @@ public final class ConfigMigration {
             return NOTHING;
         }
         int version = yaml.getInt("config-version", 0);
-        if (version >= CURRENT || !yaml.contains("update-check")) {
+        if (version >= CURRENT) {
             return NOTHING;
         }
 
         List<String> notes = new ArrayList<>();
         List<String> lines = new ArrayList<>(List.of(original.split("\r?\n", -1)));
-        replaceUpdateCheck(lines, yaml, bundledText, notes);
-        if (version == CURRENT - 1) {
-            for (int i = 0; i < lines.size(); i++) {
-                if (VERSION_LINE.matcher(lines.get(i)).find()) {
-                    lines.set(i, VERSION_LINE.matcher(lines.get(i)).replaceFirst("config-version: " + CURRENT));
-                    break;
-                }
-            }
+        boolean hadUpdateCheck = yaml.contains("update-check");
+        if (hadUpdateCheck) {
+            replaceUpdateCheck(lines, yaml, bundledText, notes);
         }
+        setVersion(lines);
+        notes.add("config-version " + version + " is now " + CURRENT + "; options added since then are not in "
+                + "the file and use their defaults (the config.yml of this release lists every option)");
         String migrated = String.join("\n", lines);
         YamlConfiguration check = parse(migrated);
-        if (check == null || check.contains("update-check") || !check.isConfigurationSection("service")) {
+        if (check == null || check.getInt("config-version", 0) != CURRENT || check.contains("update-check")
+                || (hadUpdateCheck && !check.isConfigurationSection("service"))) {
             throw new IOException("the rewritten file would not be valid; it was not changed");
         }
 
         Path folder = configFile.toAbsolutePath().getParent();
-        String backup = backupName(folder, version);
-        Files.writeString(folder.resolve(backup), original, StandardCharsets.UTF_8);
         Path temporary = folder.resolve(configFile.getFileName() + ".migrating");
         Files.writeString(temporary, migrated, StandardCharsets.UTF_8);
+        String backup;
         try {
-            Files.move(temporary, configFile, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(temporary, configFile, StandardCopyOption.REPLACE_EXISTING);
+            backup = backupName(folder, version);
+            Files.writeString(folder.resolve(backup), original, StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, configFile, StandardCopyOption.REPLACE_EXISTING,
+                        StandardCopyOption.ATOMIC_MOVE);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, configFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } catch (IOException | RuntimeException e) {
+            Files.deleteIfExists(temporary);
+            throw e;
         }
         return new Result(backup, notes);
+    }
+
+    /**
+     * Sets the {@code config-version} line to {@link #CURRENT}, keeping a comment after it; a file
+     * without one gets it above its first key.
+     */
+    private static void setVersion(List<String> lines) {
+        for (int i = 0; i < lines.size(); i++) {
+            java.util.regex.Matcher line = VERSION_LINE.matcher(lines.get(i));
+            if (line.matches()) {
+                lines.set(i, "config-version: " + CURRENT + (line.group(1) == null ? "" : line.group(1)));
+                return;
+            }
+        }
+        int first = 0;
+        while (first < lines.size() && (lines.get(first).isBlank() || lines.get(first).startsWith("#"))) {
+            first++;
+        }
+        if (first == lines.size()) {
+            first = 0;
+        }
+        lines.add(first, "config-version: " + CURRENT);
+        if (first + 1 < lines.size() && !lines.get(first + 1).isBlank()) {
+            lines.add(first + 1, "");
+        }
     }
 
     /** Step 11 to 12, on the lines of the file. */
