@@ -66,4 +66,11 @@ public record ServiceSettings(boolean enabled, boolean updates, boolean announce
     public boolean checks() {
         return updates() || announcements() || compatibility();
     }
+
+    /** Whether a part the check serves (updates, announcements, compatibility) is on here but was off in {@code previous}. */
+    public boolean checkSwitchedOn(ServiceSettings previous) {
+        return (updates() && !previous.updates())
+                || (announcements() && !previous.announcements())
+                || (compatibility() && !previous.compatibility());
+    }
 }

@@ -45,6 +45,7 @@ import sh.pcx.packmerger.remote.RemotePackManager;
 import sh.pcx.packmerger.pcxapi.PluginLog;
 import sh.pcx.packmerger.pcxapi.ServiceClient;
 import sh.pcx.packmerger.pcxapi.Versions;
+import sh.pcx.packmerger.service.ServiceCheck;
 import sh.pcx.packmerger.service.ServiceNotices;
 import sh.pcx.packmerger.upload.PolymathUploadProvider;
 import sh.pcx.packmerger.upload.S3UploadProvider;
@@ -174,6 +175,9 @@ public class PackMergerBootstrap implements PackMergerApi {
 
     /** What the PCX service's answers mean for admins (console and join). */
     private volatile ServiceNotices serviceNotices;
+
+    /** When the PCX service is asked: at start, every six hours and when a reload switches a check on. */
+    private volatile ServiceCheck serviceCheck;
 
     /** The last error and the error report waiting for its confirm ({@code /pm report}). */
     private volatile sh.pcx.packmerger.service.ErrorReports errorReports;
@@ -312,8 +316,8 @@ public class PackMergerBootstrap implements PackMergerApi {
         pluginPackManager.reconfigure();
         apiPackManager = new ApiPackManager(this);
         competingHostManager = new CompetingHostManager(this);
-        // The PCX service (api.pcx.sh): asked off the main thread at start-up and every six
-        // hours; its answer is only ever shown to admins, and an unreachable service changes
+        // The PCX service (api.pcx.sh): asked off the main thread at start-up, every six hours
+        // and when /pm reload switches a check on; its answer is only ever shown to admins, and an unreachable service changes
         // nothing.
         PluginLog serviceLog = new PluginLog() {
             @Override
@@ -335,9 +339,11 @@ public class PackMergerBootstrap implements PackMergerApi {
                 platform.pluginVersion());
         serviceNotices = new ServiceNotices(serviceLog, configManager::getServiceSettings, platform.pluginVersion(),
                 minecraftVersion(), getDataFolder().toPath());
-        askService();
-        platform.scheduler().runAsyncAtFixedRate(this::askService, SERVICE_CHECK_HOURS, SERVICE_CHECK_HOURS,
-                TimeUnit.HOURS);
+        Scheduler serviceScheduler = platform.scheduler();
+        serviceCheck = new ServiceCheck(configManager::getServiceSettings, this::askService,
+                task -> serviceScheduler.runAsyncAtFixedRate(task, SERVICE_CHECK_HOURS, SERVICE_CHECK_HOURS,
+                        TimeUnit.HOURS)::cancel);
+        serviceCheck.apply();
 
         // Fetch on-startup and on-reload remote packs before the first merge so they're
         // available from discovery. Runs async so onEnable doesn't stall on
@@ -450,6 +456,9 @@ public class PackMergerBootstrap implements PackMergerApi {
 
         // Cancel outstanding tasks (on Folia only the async ones need it: the global-region
         // and entity schedulers cancel a disabled plugin's tasks themselves).
+        if (serviceCheck != null) {
+            serviceCheck.stop();
+        }
         if (platform != null) {
             platform.scheduler().cancelAll();
         }
@@ -1418,6 +1427,9 @@ public class PackMergerBootstrap implements PackMergerApi {
      */
     public void reload() {
         configManager.load();
+        // Starts or stops the PCX service check to match service:, asking at once for a part switched on.
+        ServiceCheck check = serviceCheck;
+        if (check != null) check.apply();
         messageManager.load();
         logger.setLevel(configManager.getLogLevel());
         if (discord != null) discord.configure(configManager.getDiscordSettings());
