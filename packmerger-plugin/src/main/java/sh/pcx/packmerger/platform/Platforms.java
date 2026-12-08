@@ -38,7 +38,9 @@ public final class Platforms {
             try {
                 Class.forName(name, false, serverSide);
                 return true;
-            } catch (ClassNotFoundException | LinkageError e) {
+            } catch (ClassNotFoundException | LinkageError | RuntimeException e) {
+                // A class loader that cannot look the class up at all (MockBukkit's throws a
+                // NullPointerException for a class it has no jar for) does not have it either.
                 return false;
             }
         });

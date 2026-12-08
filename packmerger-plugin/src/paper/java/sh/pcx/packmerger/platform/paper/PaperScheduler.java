@@ -7,6 +7,9 @@ import org.bukkit.plugin.Plugin;
 import sh.pcx.packmerger.platform.Scheduler;
 
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * {@link Scheduler} on Paper's region-aware schedulers, which Folia requires and Paper
@@ -26,25 +29,42 @@ final class PaperScheduler implements Scheduler {
         this.plugin = plugin;
     }
 
-    private static Task wrap(ScheduledTask task) {
-        return task == null ? null : task::cancel;
+    /**
+     * Schedules {@code task} through {@code submit}; null when the server refused it. The task checks
+     * its own cancelled flag before it runs, so a cancelled task never runs even where the server's
+     * cancel is late or not available.
+     */
+    private static Task schedule(Runnable task, Function<Consumer<ScheduledTask>, ScheduledTask> submit) {
+        AtomicBoolean cancelled = new AtomicBoolean();
+        ScheduledTask scheduled = submit.apply(t -> {
+            if (!cancelled.get()) task.run();
+        });
+        if (scheduled == null) return null;
+        return () -> {
+            cancelled.set(true);
+            try {
+                scheduled.cancel();
+            } catch (RuntimeException e) {
+                // Some implementations cannot cancel; the flag keeps the task from running.
+            }
+        };
     }
 
     @Override
     public Task runAsync(Runnable task) {
-        return wrap(Bukkit.getAsyncScheduler().runNow(plugin, t -> task.run()));
+        return schedule(task, body -> Bukkit.getAsyncScheduler().runNow(plugin, body));
     }
 
     @Override
     public Task runAsyncLater(Runnable task, long delay, TimeUnit unit) {
         // The async scheduler rejects a zero delay.
         if (delay <= 0) return runAsync(task);
-        return wrap(Bukkit.getAsyncScheduler().runDelayed(plugin, t -> task.run(), delay, unit));
+        return schedule(task, body -> Bukkit.getAsyncScheduler().runDelayed(plugin, body, delay, unit));
     }
 
     @Override
     public Task runAsyncAtFixedRate(Runnable task, long initialDelay, long period, TimeUnit unit) {
-        return wrap(Bukkit.getAsyncScheduler().runAtFixedRate(plugin, t -> task.run(),
+        return schedule(task, body -> Bukkit.getAsyncScheduler().runAtFixedRate(plugin, body,
                 Math.max(1, initialDelay), period, unit));
     }
 
@@ -65,13 +85,13 @@ final class PaperScheduler implements Scheduler {
     @Override
     public Task runForPlayerLater(Player player, Runnable task, Runnable retired, long delayTicks) {
         if (!player.isOnline() || !plugin.isEnabled()) return null;
-        return wrap(player.getScheduler().runDelayed(plugin, t -> {
+        return schedule(() -> {
             if (player.isOnline()) {
                 task.run();
             } else if (retired != null) {
                 retired.run();
             }
-        }, retired, Math.max(1, delayTicks)));
+        }, body -> player.getScheduler().runDelayed(plugin, body, retired, Math.max(1, delayTicks)));
     }
 
     @Override

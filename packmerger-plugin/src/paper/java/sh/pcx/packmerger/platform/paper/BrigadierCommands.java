@@ -26,6 +26,15 @@ final class BrigadierCommands {
     private BrigadierCommands() {}
 
     static void register(JavaPlugin plugin, CommandSpec spec) {
+        try {
+            registerHandler(plugin, spec);
+        } catch (IllegalStateException e) {
+            // Paper takes lifecycle handlers only while the plugin enables for the first time; when
+            // it is enabled again (a plugin manager), the handler registered then is still the one.
+        }
+    }
+
+    private static void registerHandler(JavaPlugin plugin, CommandSpec spec) {
         plugin.getLifecycleManager().registerEventHandler(LifecycleEvents.COMMANDS, event -> {
             var root = Commands.literal(spec.name());
             if (spec.permission() != null) {
