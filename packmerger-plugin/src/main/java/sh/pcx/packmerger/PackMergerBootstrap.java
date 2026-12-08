@@ -298,7 +298,7 @@ public class PackMergerBootstrap implements PackMergerApi {
                             platform.pluginVersion()));
         }
 
-        // Fetch on-startup remote packs before the first merge so they're
+        // Fetch on-startup and on-reload remote packs before the first merge so they're
         // available from discovery. Runs async so onEnable doesn't stall on
         // network I/O — the auto-merge below waits on the fetch future.
         CompletableFuture<Void> remoteFetch = CompletableFuture.runAsync(() -> {
@@ -1365,8 +1365,8 @@ public class PackMergerBootstrap implements PackMergerApi {
      * thread through {@link #reloadAsync}.
      *
      * <p>Also re-fetches any remote packs whose {@code refresh} policy is
-     * {@code on-reload} (or {@code on-startup}) so a reload picks up origin
-     * updates without a full plugin restart.</p>
+     * {@code on-reload} so a reload picks up origin updates without a full
+     * plugin restart.</p>
      *
      * <p>Does not automatically trigger a merge — the calling command handles that separately.</p>
      */

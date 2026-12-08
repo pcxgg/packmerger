@@ -131,8 +131,9 @@ public class RemotePackManager {
         List<FetchResult> out = new ArrayList<>();
         for (RemoteSpec spec : specs) {
             boolean eligible = switch (trigger) {
-                case STARTUP -> spec.shouldFetchOnStartup();
-                case RELOAD -> spec.shouldFetchOnStartup() || spec.shouldFetchOnReload();
+                // on-reload packs are fetched on startup too; on-startup packs only then.
+                case STARTUP -> spec.shouldFetchOnStartup() || spec.shouldFetchOnReload();
+                case RELOAD -> spec.shouldFetchOnReload();
                 case MANUAL, SCHEDULED -> true;
             };
             if (!eligible) {

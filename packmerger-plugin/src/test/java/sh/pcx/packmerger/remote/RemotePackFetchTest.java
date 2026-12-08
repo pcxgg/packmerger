@@ -321,6 +321,22 @@ class RemotePackFetchTest {
     }
 
     @Test
+    void onReloadPacksAreFetchedOnStartupAndOnReloadOnStartupPacksOnlyOnStartup() {
+        body.set(bytes(10));
+        RemoteSpec startup = new RemoteSpec("startup", url(), "on-startup", RemoteSpec.AuthSpec.NONE, true);
+        RemoteSpec reload = new RemoteSpec("reload", url(), "on-reload", RemoteSpec.AuthSpec.NONE, true);
+        RemotePackManager m = manager(0);
+
+        List<FetchResult> onStartup = m.fetchAll(List.of(startup, reload), RemotePackManager.Trigger.STARTUP);
+        assertNotEquals(FetchResult.Status.SKIPPED_BY_POLICY, onStartup.get(0).status());
+        assertNotEquals(FetchResult.Status.SKIPPED_BY_POLICY, onStartup.get(1).status());
+
+        List<FetchResult> onReload = m.fetchAll(List.of(startup, reload), RemotePackManager.Trigger.RELOAD);
+        assertEquals(FetchResult.Status.SKIPPED_BY_POLICY, onReload.get(0).status());
+        assertNotEquals(FetchResult.Status.SKIPPED_BY_POLICY, onReload.get(1).status());
+    }
+
+    @Test
     void redactUrl() {
         assertEquals("https://example.com/p.zip", RemotePackManager.redactUrl("https://example.com/p.zip"));
         assertEquals("https://example.com/p.zip?…", RemotePackManager.redactUrl("https://example.com/p.zip?sig=abc"));
