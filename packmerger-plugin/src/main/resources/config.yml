@@ -38,7 +38,7 @@ server-name: ""
 # name for unzipped packs placed directly in the packs/ directory.
 #
 # Packs found in the packs/ folder but not listed here will still be merged, but
-# at the lowest priority with a console warning. Add them here to control ordering.
+# below the listed ones, sorted by name. Add them here to control ordering.
 priority:
   - "main-pack.zip"
   - "ui-overhaul.zip"
@@ -183,7 +183,8 @@ remote-packs:
 # config (ItemsAdder/CraftEngine config.yml, Oraxen/Nexo settings.yml) on startup, on
 # /pm reload and before every merge, and warns on the console, in /pm status and
 # to admins on join with the exact setting to change. It also flags ItemsAdder's
-# unzip protection and compress-json-files, which make its pack unreadable here.
+# unzip protection and compress-json-files and Oraxen's Pack.generation.protection,
+# which make their pack unreadable here.
 # /pm fixup <itemsadder|oraxen|nexo|craftengine> backs up that plugin's config and writes the
 # change; /pm fixup dismiss hides the current warnings (stored in
 # dismissed-warnings.yml). Nothing is changed without that command.
@@ -1043,9 +1044,8 @@ validation:
   # Default: true
   detect-orphans: true
 
-  # How many of the largest orphan assets to list in the validation summary.
-  # The full list is written to output/last-merge-report.txt via /pm inspect
-  # export if you need the complete picture.
+  # How many of the largest orphan assets to list in the validation summary
+  # (/pm validate). The summary always gives the total count and size.
   #
   # Valid values: any positive integer
   # Default: 20

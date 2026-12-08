@@ -261,7 +261,7 @@ The self-host provider starts a built-in HTTP server on all interfaces and serve
 
 **Verification.** After every upload, PackMerger downloads the first KiB of the pack from `127.0.0.1:<port>` and from the advertised URL and compares the bytes (the second request also catches routers without NAT hairpinning, closed ports and proxies pointing elsewhere). It runs off the main thread; the new pack is only served at `/pack` once it is published, so the check never exposes bytes that don't match the advertised SHA-1. A failure is logged, sent to online admins, shown in `/pm status`, and switches to `upload.fallback` when one is configured. For a `public-url` you set yourself, a failing advertised-URL check only warns (some NATs and CDNs can't be reached from inside). Set `verify: false` to skip it.
 
-**HTTP behaviour.** Exact path matching (`/packfoo` is a 404), `GET` and `HEAD`, a strong `ETag` (the SHA-1) with `If-None-Match` → `304`, single `Range` requests → `206`, `Cache-Control: no-cache` so CDNs revalidate, and the concurrent download limit (`429` when full). A download in progress keeps reading the file it started with, even if a new pack is published meanwhile.
+**HTTP behaviour.** Exact path matching (`/packfoo` is a 404), `GET` and `HEAD`, a strong `ETag` (the SHA-1) with `If-None-Match` → `304`, single `Range` requests → `206`, `Cache-Control: no-cache` so CDNs revalidate, and the concurrent download limit (when it is full a download waits up to 30 s for a slot, then gets `429` with `Retry-After`). A download in progress keeps reading the file it started with, even if a new pack is published meanwhile.
 
 #### Polymath (Self-Hosted)
 
@@ -514,10 +514,10 @@ seconds after they join:
 
 | Plugin | File | Reported when | `/pm fixup` sets |
 |---|---|---|---|
-| ItemsAdder | `config.yml` | `resource-pack.hosting.self-host`, `simple_self_host`, `external-host` or `lobfile` `.enabled: true` | those to `false`, and `resource-pack.hosting.no-host.enabled: true` |
+| ItemsAdder | `config.yml` | `resource-pack.hosting.self-host`, `simple_self_host`, `external-host` or `lobfile` `.enabled: true`, or `resource-pack.hosting.external-host.url` set to a real URL (not `example.com`) | those to `false` (the URL to empty), and `resource-pack.hosting.no-host.enabled: true` |
 | ItemsAdder | `config.yml` | `resource-pack.zip.protect-file-from-unzip.protection_1/2/3` (or the older `.enabled`/`.extreme`) `: true` — the zip can't be read | `false` |
 | ItemsAdder | `config.yml` | `resource-pack.zip.compress-json-files: true` — the JSON can't be merged reliably | `false` |
-| Oraxen | `settings.yml` | `Pack.upload.enabled: true`, `Pack.dispatch.send: true` (older versions: `Pack.dispatch.send_pack`, `Pack.generation.protection`) | `false` |
+| Oraxen | `settings.yml` | `Pack.upload.enabled: true`, `Pack.dispatch.send: true` (older versions: `Pack.dispatch.send_pack`), `Pack.generation.protection: true` — the zip can't be read | `false` |
 | Nexo | `settings.yml` | `Pack.server.type` is set and not `NONE` | `NONE` |
 | CraftEngine | `config.yml` | `resource-pack.delivery.send-on-join: true` (up to 26.5 also `auto-upload`, `resend-on-upload`); the `upload`/`send_pack` workflow steps of 26.9+ are not checked | `false` |
 
@@ -882,8 +882,6 @@ sources, which PackMerger doesn't expand.
 
 - Disable per-install: `validation.detect-orphans: false`
 - Reduce the listed entries: `validation.orphan-report-limit: 5`
-- Run `/pm inspect export` to see the full list in
-  `output/last-merge-report.txt` if you want to audit and trim manually
 
 ### `pack_format` mismatch warning on every merge
 
@@ -905,8 +903,7 @@ value is whatever the highest-priority `pack.mcmeta` says.
 ### Hot reload not detecting changes
 
 - Check that `merge.hot-reload.enabled` is `true`
-- The file watcher only monitors the top-level `packs/` directory — changes inside subdirectories of an unzipped pack may not be detected
-- For unzipped packs, try re-saving the pack's root directory or touching a file in the `packs/` folder
+- The file watcher covers `packs/` and every folder below it except dot-folders (`.remote-cache`, `.plugin-packs`), so edits inside an unzipped pack are picked up
 - Check the console for "File watcher key invalidated" — this means the packs directory was deleted or moved while the watcher was running
 
 ### Players download the pack again after every merge
