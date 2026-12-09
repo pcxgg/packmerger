@@ -106,7 +106,12 @@ runs:
       run: |
         set -euo pipefail
         cd "$RUNNER_TEMP/pcx-forks/plugwright-kit/gradle-plugin"
-        ./gradlew --no-daemon --quiet publishToMavenLocal
+        # Maven Central sometimes answers 429 (Too Many Requests) to a fresh runner: try again once.
+        if ! ./gradlew --no-daemon --quiet publishToMavenLocal; then
+          echo "::warning title=plugwright test kit::the first build of the Gradle plugin failed; trying again in 60 s"
+          sleep 60
+          ./gradlew --no-daemon --quiet publishToMavenLocal
+        fi
         ls ~/.m2/repository/io/github/drownek/plugwright/io.github.drownek.plugwright.gradle.plugin
 
     - name: Remove the test kit's key
