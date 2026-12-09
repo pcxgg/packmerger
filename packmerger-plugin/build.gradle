@@ -294,22 +294,30 @@ tasks.withType(JavaCompile).configureEach {
 //                                                      two backends each
 // (see the sections below).
 //
-// Ports. The Paper, Folia and Spigot environments keep the ports they always had (game, RCON and
-// the self-host HTTP port of the staged config.yml) and can be moved so several checkouts run at
-// once:
+// Ports. Every environment lives in PackMerger's block of the PCX port registry (twenty ports,
+// 25570-25589; RCON is the game port + 10), and its self-host HTTP ports in the block 3000 higher
+// (28570-28589). -Pe2eBlock=<base> moves all of them, so several checkouts can run at once:
+//   +0 / +10   local (Paper 26.3)          HTTP +3000, PCX service stand-in +3010
+//   +1 / +11   folia                       HTTP +3001
+//   +2 / +12   spigot                      HTTP +3002
+//   +3 / +13   the version matrix          HTTP +3003
+//   +4         a Velocity proxy; lobby +5 / +15 (HTTP +3005), survival +6 / +16 (HTTP +3006)
+//   +7         BungeeCord; lobby +8 / +18 (HTTP +3008), survival +9 / +19 (HTTP +3009)
+// (+14 and +17, the template's proxy databases, stay free: the proxy environments need none.)
+// One server can still be moved on its own:
 //   -Pe2ePort= -Pe2eRconPort= -Pe2eHttpPort= -Pe2eServicePort=
 //   -Pe2eFoliaPort= -Pe2eFoliaRconPort= -Pe2eFoliaHttpPort=
 //   -Pe2eSpigotPort= -Pe2eSpigotRconPort= -Pe2eSpigotHttpPort=
-// The version matrix and the proxy environments use ports of the block 25590-25609 that the
-// ports of other PCX plugins' environments leave free (25593-25595, 25599, 25604-25609), and
-// self-host HTTP ports 28593-28599; -Pe2eBlock=<base> moves all of them (base 25590).
-def e2ePort = (findProperty('e2ePort') ?: '25567') as int
-def e2eRconPort = (findProperty('e2eRconPort') ?: '25577') as int
-def e2eHttpPort = (findProperty('e2eHttpPort') ?: '28567') as int
+def e2eBlock = (findProperty('e2eBlock') ?: '25570') as int
+def e2eHttpBlock = e2eBlock + 3000
+def portOf = { String name, int fallback -> (findProperty(name) ?: fallback) as int }
+def e2ePort = portOf('e2ePort', e2eBlock)
+def e2eRconPort = portOf('e2eRconPort', e2eBlock + 10)
+def e2eHttpPort = portOf('e2eHttpPort', e2eHttpBlock)
 // The PCX service client of the e2e servers never reaches api.pcx.sh: the 'local' server asks
 // 127.0.0.1:<e2eServicePort>, where service.spec.ts runs a stand-in while it needs one and nothing
 // listens otherwise; the other servers ask port 1, where nothing ever listens.
-def e2eServicePort = (findProperty('e2eServicePort') ?: '28568') as int
+def e2eServicePort = portOf('e2eServicePort', e2eHttpBlock + 10)
 def serviceJvmArg = { int port -> "-Dpackmerger.service.url=http://127.0.0.1:${port}".toString() }
 def e2eFixtures = file('src/test/e2e/fixtures')
 // distribution.spec's first test joins a bot before the startup merge, which the fixture
@@ -347,13 +355,13 @@ def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay, int s
     files.file('plugins/PackMerger/e2e-ports.json',
         groovy.json.JsonOutput.toJson([httpPort: httpPort, serverPort: serverPort, servicePort: servicePort]))
 }
-def foliaPort = (findProperty('e2eFoliaPort') ?: '25575') as int
-def foliaRconPort = (findProperty('e2eFoliaRconPort') ?: '25585') as int
-def foliaHttpPort = (findProperty('e2eFoliaHttpPort') ?: '28575') as int
+def foliaPort = portOf('e2eFoliaPort', e2eBlock + 1)
+def foliaRconPort = portOf('e2eFoliaRconPort', e2eBlock + 11)
+def foliaHttpPort = portOf('e2eFoliaHttpPort', e2eHttpBlock + 1)
 def foliaVersion = (findProperty('e2eFoliaVersion') ?: '26.3').toString()
-def spigotPort = (findProperty('e2eSpigotPort') ?: '25586') as int
-def spigotRconPort = (findProperty('e2eSpigotRconPort') ?: '25596') as int
-def spigotHttpPort = (findProperty('e2eSpigotHttpPort') ?: '28586') as int
+def spigotPort = portOf('e2eSpigotPort', e2eBlock + 2)
+def spigotRconPort = portOf('e2eSpigotRconPort', e2eBlock + 12)
+def spigotHttpPort = portOf('e2eSpigotHttpPort', e2eHttpBlock + 2)
 def spigotVersion = (findProperty('e2eSpigotVersion') ?: '26.3').toString()
 plugwright {
     testsDir.set(file('src/test/e2e'))
@@ -521,8 +529,8 @@ plugwright.matrices { m ->
 // ------------------------------------------------------------------ version matrix
 //
 // ./gradlew :packmerger-plugin:e2eMatrix runs smoke.spec.ts on every supported server, from the
-// oldest supported version (1.21.4) to 26.3, one at a time on ports e2eBlock+3 (game), +14
-// (RCON) and HTTP 28593, and writes build/reports/plugwright/matrix-versions.md: platform,
+// oldest supported version (1.21.4) to 26.3, one at a time on ports e2eBlock+3 (game), +13
+// (RCON) and HTTP +3003, and writes build/reports/plugwright/matrix-versions.md: platform,
 // version, build, Java and result. Paper and Folia are pinned by build and SHA-256 and
 // downloaded by plugwright. 1.21.x runs on Java 21: pass -Pe2eJava21Home=<JDK 21>, or the
 // 1.21.x targets are left out. 26.x runs on the JVM that runs Gradle, or -Pe2eJava25Home.
@@ -533,8 +541,6 @@ plugwright.matrices { m ->
 // with that jar (a mismatch stops it and names both hashes), and the summary's Build cell shows
 // the hash. A jar built elsewhere is given with -P<row>Sha256.
 // -Pplugwright.env=<row>,<row> runs some rows only (e.g. paper-1_21_4).
-def e2eBlock = (findProperty('e2eBlock') ?: '25590') as int
-def e2eHttpBlock = e2eBlock + 3000
 def java21Home = findProperty('e2eJava21Home')?.toString()
 def java25Home = findProperty('e2eJava25Home')?.toString() ?: System.getProperty('java.home')
 // Minecraft version -> SHA-256 of the Spigot jar the matrix ran with (BuildTools build 201).
@@ -600,7 +606,7 @@ plugwright.environments { envs ->
             spec.javaHome.set(new File(home))
             spec.acceptEula.set(true)
             spec.port.set(e2eBlock + 3)
-            spec.rconPort.set(e2eBlock + 14)
+            spec.rconPort.set(e2eBlock + 13)
             spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
             spec.writeFiles { files -> stageE2eFiles(files, e2eBlock + 3, e2eHttpBlock + 3, 0, 1) }
             spec.installKitHelper.set(true)
@@ -634,12 +640,12 @@ tasks.register('e2eMatrix') {
 // -PtestFiles=proxies) run one. The lobby publishes its pack to the proxy (proxy-notify), both
 // backends take the proxy's handshake acknowledgement, all signed with one secret; the proxy runs
 // in network mode and accepts the pack from the lobby only. Pinned by build and SHA-256 like the
-// servers. Ports (the two never run at once, so their backends share ports):
+// servers. Ports:
 //   proxyVelocity  Velocity 4.3.1 on e2eBlock+4, modern forwarding; lobby (Paper 26.3) +5/+15,
-//                  survival (Folia 26.3) +9/+19
-//   proxyBungee    BungeeCord on +16, BungeeCord forwarding; lobby (Paper 26.3) +5/+15, survival
+//                  survival (Folia 26.3) +6/+16
+//   proxyBungee    BungeeCord on +7, BungeeCord forwarding; lobby (Paper 26.3) +8/+18, survival
 //                  +9/+19 (Spigot with -PspigotJar, else Paper)
-// with self-host HTTP ports 28595 (lobby) and 28599 (survival).
+// with each backend's self-host HTTP port 3000 above its game port.
 // What a real proxy cannot be made to do on demand (forged, unsigned or misdirected messages, a
 // relay with nobody online) stays in tests/proxy.spec.ts, against the bot's own connection.
 def velocityVersion = '4.3.1'
@@ -697,10 +703,10 @@ plugwright.environments { envs ->
             b.platform.set('folia')
             b.serverBuild.set(foliaBuild)
             b.serverSha256.set(foliaSha256)
-            b.port.set(e2eBlock + 9)
-            b.rconPort.set(e2eBlock + 19)
+            b.port.set(e2eBlock + 6)
+            b.rconPort.set(e2eBlock + 16)
             b.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
-            b.writeFiles { files -> backendFiles(files, e2eBlock + 9, e2eHttpBlock + 9, false) }
+            b.writeFiles { files -> backendFiles(files, e2eBlock + 6, e2eHttpBlock + 6, false) }
         }
     }
     envs.create('proxyBungee', me.drownek.plugwright.local.ProxyMode.INSTANCE) { spec ->
@@ -708,19 +714,19 @@ plugwright.environments { envs ->
         spec.proxyType.set('bungeecord')
         spec.proxyBuild.set(bungeeBuild)
         spec.proxySha256.set(bungeeSha256)
-        spec.port.set(e2eBlock + 16)
+        spec.port.set(e2eBlock + 7)
         spec.minecraftVersion.set('26.3')
         spec.proxyPlugins.add(providers.provider { proxyJarOf('bungee') })
         spec.proxyFiles { files -> files.file('plugins/PackMerger/config.properties', proxyConfigProperties) }
         spec.backend('lobby') { b ->
             b.serverBuild.set(paperBuild)
             b.serverSha256.set(paperSha256)
-            b.port.set(e2eBlock + 5)
-            b.rconPort.set(e2eBlock + 15)
+            b.port.set(e2eBlock + 8)
+            b.rconPort.set(e2eBlock + 18)
             b.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
             b.installKitHelper.set(true)
             b.maxPlayers.set(40)
-            b.writeFiles { files -> backendFiles(files, e2eBlock + 5, e2eHttpBlock + 5, true) }
+            b.writeFiles { files -> backendFiles(files, e2eBlock + 8, e2eHttpBlock + 8, true) }
         }
         spec.backend('survival') { b ->
             if (spigotJarGiven != null) {
@@ -754,6 +760,46 @@ tasks.register('plugwrightTestProxy') {
     description = 'The proxy specs against a real Velocity and a real BungeeCord, each in front of two backends'
     dependsOn 'plugwrightMatrixProxy'
 }
+
+// Every e2e server must stay inside PackMerger's block of the PCX port registry (e2eBlock to
+// e2eBlock+19) and its self-host HTTP mirror (+3000), or suites of other plugins running at the
+// same time collide with it. Part of check, so a port added outside the block fails the build.
+def e2ePortsOf = { spec ->
+    def ports = [:]
+    if (spec instanceof me.drownek.plugwright.local.ProxyEnvironmentSpec) {
+        ports["${spec.name} proxy"] = spec.port.get()
+        spec.backends.each { b ->
+            ports["${spec.name} ${b.name}"] = b.port.get()
+            ports["${spec.name} ${b.name} RCON"] = b.rconPort.get()
+        }
+    } else if (spec instanceof me.drownek.plugwright.local.LocalEnvironmentSpec) {
+        ports["${spec.name}"] = spec.port.get()
+        ports["${spec.name} RCON"] = spec.rconPort.get()
+    }
+    ports
+}
+def verifyE2ePorts = tasks.register('verifyE2ePorts') {
+    group = 'verification'
+    description = "Checks that every e2e server uses a port of PackMerger's registry block"
+    def block = (e2eBlock..(e2eBlock + 19))
+    def ports = [:]
+    plugwright.environments.all.each { entry -> ports.putAll(e2ePortsOf(entry.spec)) }
+    ports.putAll([local: e2eHttpPort, folia: foliaHttpPort, spigot: spigotHttpPort, service: e2eServicePort]
+        .collectEntries { k, v -> ["${k} HTTP".toString(), v - 3000] })
+    inputs.property('ports', ports.collectEntries { k, v -> [k.toString(), v] })
+    inputs.property('block', "${e2eBlock}")
+    def stamp = layout.buildDirectory.file('verify/e2e-ports.txt')
+    outputs.file(stamp)
+    doLast {
+        def outside = ports.findAll { k, v -> !(v in block) }
+        if (!outside.isEmpty()) {
+            throw new GradleException("e2e ports outside the block ${block.from}-${block.to}: " +
+                outside.collect { k, v -> "${k} ${k.toString().endsWith('HTTP') ? v + 3000 : v}" }.join(', '))
+        }
+        stamp.get().asFile.text = ports.collect { k, v -> "${k} ${v}" }.join('\n') + '\n'
+    }
+}
+tasks.named('check') { dependsOn verifyE2ePorts }
 
 // The shaded jar holds PackMerger's own classes (the plugin, the Bedrock converter, the shared
 // proxy contract) and bStats, relocated. Adventure is not shaded (Paper's own; on Spigot the

@@ -110,7 +110,7 @@ which is not published either: check it out and run `./gradlew publishToMavenLoc
 
 ### End-to-end tests
 
-`./gradlew :packmerger-plugin:plugwrightTest` boots a throwaway Paper 26.3 server (latest build; port 25567) with the
+`./gradlew :packmerger-plugin:plugwrightTest` boots a throwaway Paper 26.3 server (latest build; port 25570) with the
 built jar and fixture packs from `packmerger-plugin/src/test/e2e/fixtures/`, then drives it with
 [plugwright](https://github.com/Drownek/plugwright) bots. Specs live in `packmerger-plugin/src/test/e2e/tests/`;
 needs Node 22+, and reports land in `packmerger-plugin/build/reports/plugwright/` (each run keeps its own copy
@@ -155,10 +155,11 @@ with nobody online) is tested in `tests/proxy.spec.ts`, where the bot's own conn
 What each suite covers, and its last results, are in [docs/TESTING.md](docs/TESTING.md); what to run before a
 release is in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md).
 
-Ports: Paper 25567 (RCON 25577, self-host HTTP 28567, PCX service stand-in 28568), Folia 25575/25585/28575,
-Spigot 25586/25596/28586, each overridable (`-Pe2ePort`, `-Pe2eRconPort`, `-Pe2eHttpPort`, `-Pe2eFoliaPort`, ...)
-so several checkouts can run at once. The matrix and the proxy environments use 25593-25595, 25599 and
-25604-25609 with self-host HTTP ports 28593-28599 (`-Pe2eBlock=<base>` moves them; base 25590).
+Ports: every environment uses PackMerger's block of the PCX port registry, 25570-25589 (RCON is the game port
+plus 10), with its self-host HTTP ports 3000 higher (28570-28589): Paper 25570, Folia 25571, Spigot 25572, the
+version matrix 25573, Velocity 25574 with backends 25575 and 25576, BungeeCord 25577 with backends 25578 and
+25579; the PCX service stand-in is 28580. `-Pe2eBlock=<base>` moves all of them (so several checkouts can run
+at once), and `-Pe2ePort`, `-Pe2eRconPort`, `-Pe2eHttpPort`, `-Pe2eFoliaPort`, ... move one server.
 
 CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suites.
 Even so, every Gradle invocation resolves the plugwright Gradle plugin, so each job first runs
