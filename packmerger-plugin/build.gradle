@@ -654,8 +654,8 @@ tasks.register('e2eMatrix') {
 // from the lobby only. Pinned by build and SHA-256 like the servers. The environments:
 //   proxyVelocity      Velocity 4.3.1, modern forwarding; lobby Paper 26.3, survival Folia 26.3
 //   proxyVelocity1214  Velocity 4.3.1; lobby Paper 1.21.4, survival Folia 1.21.4
-//   proxyVelocity3     Velocity 3.4.0 (the oldest the proxy jar supports); lobby Paper 1.21.4,
-//                      survival Folia 1.21.4 (Velocity 3.4 does not speak 26.x)
+//   proxyVelocity3     Velocity 3.4.0 (the oldest the proxy jar supports) on Java 21; lobby Paper
+//                      1.21.4, survival Folia 1.21.4 (Velocity 3.4 does not speak 26.x)
 //   proxyBungee        BungeeCord, BungeeCord forwarding; lobby Paper 26.3, survival Spigot 26.3
 //                      with -PspigotJar, else Paper 26.3
 //   proxyBungee1214    BungeeCord; lobby Paper 1.21.4, survival Spigot 1.21.4 with -Pspigot1214Jar,
@@ -735,6 +735,10 @@ plugwright.environments { envs ->
             }
             spec.proxyBuild.set(proxy.build)
             spec.proxySha256.set(proxy.sha256)
+            if (proxy.version?.startsWith('3.')) {
+                // The oldest proxy runs on the oldest Java the proxy jar supports (Java 21).
+                spec.proxyJavaHome.set(new File(home))
+            }
             int base = e2eBlock + env.ports
             spec.port.set(base)
             spec.minecraftVersion.set(version)
