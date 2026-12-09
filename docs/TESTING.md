@@ -39,9 +39,10 @@ Much of the I/O layer now has tests of its own, without a Bukkit server:
   the Polymath request body (`PolymathMultipartTest`); the S3 provider against an in-memory
   backend, including retention during a publish with variants (`S3UploadProviderTest`; no
   MinIO SDK, no real bucket); the provider chain and its retry (`UploadChainTest`).
-- **End to end**: the plugwright suites (`src/test/e2e`, a real Paper/Folia/Spigot server
-  driven by protocol-level bots, see the README) cover merging, self-host serving,
-  distribution, reloads and the command surface.
+- **End to end**: the plugwright suites (`src/test/e2e`, real Paper, Folia, Spigot, Velocity
+  and BungeeCord servers driven by protocol-level bots; see "End-to-end suites" below) cover
+  merging, self-host serving, distribution, reloads, the command surface, the supported server
+  versions, load, and the proxy plugins.
 
 Still without a unit test of their own, because these classes take a `PackMergerBootstrap` (the
 plugin contract runs them only as far as its flows reach):
@@ -51,35 +52,53 @@ refresh), and the `SelfHostProvider` and `PolymathUploadProvider` classes themse
 A validation error followed by a rollback is not covered by either suite (the e2e suite
 covers only `pack-format-check: "warn"` shipping the pack).
 
-Not exercised anywhere in this repository: a real S3 bucket, a Polymath instance, a real
-Velocity or BungeeCord proxy, Geyser or a Bedrock client, a Discord webhook, and a vanilla
-Minecraft client.
+Not exercised anywhere in this repository: a real S3 bucket, a Polymath instance, Geyser or a
+Bedrock client, a Discord webhook, and a vanilla Minecraft client (the bots speak the protocol;
+they do not apply a pack). Velocity 3.x and BungeeCord builds other than the pinned ones are not
+run either.
+
+## End-to-end suites
+
+How to run them is in the README ("End-to-end tests"); what to run before a release is in
+[RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md). Every suite runs the plugwright test kit's error
+watcher: an ERROR line or a stack trace that names PackMerger fails the test that was running.
+One test makes PackMerger log an error on purpose (a remote origin that answers 503 with nothing
+cached, in `reliability.spec.ts`) and allows exactly that line.
+
+| Suite | Task | Servers | What it covers |
+|---|---|---|---|
+| Full suite | `plugwrightTest` | Paper 26.3 | Every spec in `tests/` (merging, priority, hot reload, plugin packs, remote packs, self-host serving, distribution and its retries, the public API, the PCX service against a stand-in, `/pm` commands and permissions, the proxy channel against a stand-in) and the smoke suite |
+| Smoke | `plugwrightTestFolia`, `plugwrightTestSpigot`, `e2eMatrix` | Folia and Spigot 26.3; Paper, Folia and Spigot 1.21.4, 1.21.11, 26.1.2, 26.2, 26.3 | Enable and the first publish with no error, a joining player's offer and its status, `/pm status`, `/pm apply @a`, tab completion, a required pack's prompt and the enforce-required kick, and configuration-phase delivery where the server has it (Paper and Folia 1.21.7 on) or the notice naming the platform PackMerger detected, which must be the one the server runs |
+| Load | `e2eLoad` | Paper, Folia, Spigot 26.3 | 25 bots join, are offered the pack and accept and load it, while the console re-merges and re-sends it to everyone every 20 s, for 2 minutes; the kit's thresholds (TPS 18, tick times, no disconnect, no bot death), every bot offered the pack, and at least one loaded pack per bot per re-send |
+| Soak | `e2eSoak` | Paper, Folia, Spigot 26.3 (`-Pplugwright.env=local`: Paper) | The load run for 30 minutes, judging the heap trend after GC |
+| Proxies | `plugwrightTestProxy` | Velocity 4.3.1 build 45 (Paper 26.3 and Folia 26.3 behind it), BungeeCord build 2111 (Paper 26.3 and Spigot 26.3) | The proxy jar loads, `/pmproxy status` and `/pmproxy reload`, the lobby relays its pack to the proxy, a player joining through the proxy is offered it once (by the proxy on Velocity, by the lobby on the proxy's signed request on BungeeCord), and neither the lobby nor the other backend sends a copy of its own, also after a server switch (proxy handshake) |
+
+`tests/proxy.spec.ts` stays in the full suite for what a real proxy cannot be made to do on
+demand: forged, unsigned and misdirected messages, a relay with nobody online, a missing
+acknowledgement. There the bot's own connection stands in for the proxy.
+
+Last runs (1.4.0, 2026-12-08, plugwright 3.2.0-pcx.1):
+
+| Suite | Result |
+|---|---|
+| `plugwrightTest` (Paper 26.3) | 79 passed (72 and the 7 smoke tests) |
+| `plugwrightTestFolia`, `plugwrightTestSpigot` (26.3) | 7 of 7 each |
+| `e2eMatrix` | 7 of 7 on each of 15 servers: Paper 1.21.4 (build 232), 1.21.11 (132), 26.1.2 (74), 26.2 (135), 26.3 (273); Folia 1.21.4 (6), 1.21.11 (14), 26.1.2 (8), 26.2 (7), 26.3 (30); Spigot 1.21.4, 1.21.11, 26.1.2, 26.2 (BuildTools build 201) and 26.3 (4665), the 1.21.x servers on Java 21.0.13 and the 26.x servers on Java 25.0.5 |
+| `e2eLoad` | passed on each: TPS 20 throughout; Paper MSPT 6.48 ms average, 15.41 ms p95; tick gap p95 50.31 ms (Paper), 51.28 ms (Folia), 53.4 ms (Spigot); 0 failed bot actions of about 3500, no disconnect, no death; 25 bots offered and loading the pack at join and after each of the six re-sends |
+| `e2eSoak` (Paper 26.3 only, 30 minutes) | passed, heap trend flat: 26.07 MB/hour after GC (R² 0.88; 59 samples over 29 minutes, levelling off at about 437 MB in the second quarter hour), below the 100 MB/hour limit; TPS 20, MSPT 6.2 ms average, 17.72 ms p95, 0 of 52189 bot actions failed; 25 bots offered and loading the pack 88 times each (87 re-merges and re-sends) |
+| `plugwrightTestProxy` | 3 of 3 on Velocity and on BungeeCord |
 
 ## Manual smoke test (per release)
 
 Run against a real server before tagging a release. One jar targets Paper, Folia and
-Spigot 1.21.4 through 26.3, so smoke-test on **Paper, Folia and Spigot**. The automated
-smoke environments (`plugwrightTestPaper1214`, `plugwrightTestFolia`, `plugwrightTestSpigot`,
-see the README) cover enable, first publish, a joining player's pack and its status, `/pm status`,
-`/pm apply @a`, tab completion, a required pack's prompt and the enforce-required kick, and
-configuration-phase delivery (or its fallback); the steps below cover the rest, and a vanilla client.
+Spigot 1.21.4 through 26.3. The smoke suite on every one of those versions (`e2eMatrix`, above)
+covers enable, first publish, a joining player's pack and its status, `/pm status`, `/pm apply @a`,
+tab completion, a required pack's prompt and the enforce-required kick, and configuration-phase
+delivery (or its fallback); the steps below cover the rest, and a vanilla client.
 
-Last smoke run (1.4.0, all 7 smoke tests passed on each):
-
-| Platform | Build |
-|---|---|
-| Paper 1.21.4 | 1.21.4-232 |
-| Paper 1.21.11 | 1.21.11-132 (`-Pe2ePaperVersion=1.21.11`) |
-| Folia 1.21.4 | 1.21.4-6 (`-Pe2eFoliaVersion=1.21.4`) |
-| Folia 1.21.11 | 1.21.11-14 (`-Pe2eFoliaVersion=1.21.11`) |
-| Folia 26.3 | 26.3-30 |
-| Spigot 1.21.4 | 4458-Spigot-73860e0-fb3f2b6, on Java 21 (see the README for running it) |
-| Spigot 1.21.11 | 4598-Spigot-56165ca-d74c5d8 (`-Pe2eSpigotVersion=1.21.11`) |
-| Spigot 26.3 | 4665-Spigot-bed90fc-227878d |
-
-Configuration-phase delivery offered the pack before join on Paper 1.21.11, Folia 1.21.11 and
-Folia 26.3; on the 1.21.4 servers and Spigot it logged the notice and `/pm status` reported the
-join-time path. Paper 26.3 runs the full suite (`plugwrightTest`), not the smoke file.
+In the last matrix configuration-phase delivery offered the pack before join on Paper and Folia
+1.21.11 and 26.x; on the 1.21.4 servers and Spigot `/pm status` reported the join-time path and
+named the platform and version.
 
 ### Paper
 
@@ -146,15 +165,16 @@ before relying on it:
    and `/pm status` names the detection source. Enable `bedrock.debug` to see which
    items/models were skipped and why.
 
-### Velocity proxy (network-wide distribution)
+### Velocity and BungeeCord (network-wide distribution)
 
-The `:packmerger-common` codec is unit-tested (`PackMessagingTest`); the end-to-end
-relay needs a real proxy + backend:
+The `:packmerger-common` codec is unit-tested (`PackMessagingTest`), and `plugwrightTestProxy`
+runs the relay, the offer and the handshake through a real Velocity and a real BungeeCord with
+protocol-level bots. What is left for a person:
 
-1. Build both jars (`./gradlew build`): `packmerger-plugin/build/libs/packmerger-plugin-<v>.jar`
-   for each backend, `packmerger-velocity/build/libs/packmerger-velocity-<v>.jar` for the proxy.
-2. Set `url=` in the proxy's `plugins/packmerger/config.properties`; join via the proxy
-   and confirm the pack is offered.
-3. Set `distribution.proxy-notify: true` on a backend, trigger a merge with a player
-   online, and confirm the proxy logs "pack updated from backend" and offers the new
-   URL to the next join.
+1. Build the jars (`./gradlew build`): `packmerger-plugin/build/libs/packmerger-plugin-<v>.jar`
+   for each backend, `packmerger-velocity/build/libs/packmerger-velocity-<v>.jar` or
+   `packmerger-bungee/build/libs/packmerger-bungee-<v>.jar` for the proxy.
+2. Join through the proxy with a **vanilla client**: the pack prompt appears once, the pack
+   applies, and switching servers shows no second prompt.
+3. Set `url=` in the proxy's `config.properties` with no backend publishing (not covered by the
+   suite) and confirm a joining player is offered that pack.

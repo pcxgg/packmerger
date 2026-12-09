@@ -72,7 +72,8 @@ The SpigotMC page carries the server jar only; the proxy jars are on GitHub.
 - Configuration-phase delivery (the pack arrives before the player enters the world) needs
   Paper or Folia 1.21.7+; older versions and Spigot send the pack on join.
 - **Tested.** Every release is tested by hand and by an automated end-to-end suite that boots real
-  Paper, Folia and Spigot servers and plays through them with bots.
+  Paper, Folia and Spigot servers of every supported version, and Velocity and BungeeCord proxies,
+  and plays through them with bots.
 
 ## Installation
 
@@ -112,15 +113,16 @@ which is not published either: check it out and run `./gradlew publishToMavenLoc
 `./gradlew :packmerger-plugin:plugwrightTest` boots a throwaway Paper 26.3 server (latest build; port 25567) with the
 built jar and fixture packs from `packmerger-plugin/src/test/e2e/fixtures/`, then drives it with
 [plugwright](https://github.com/Drownek/plugwright) bots. Specs live in `packmerger-plugin/src/test/e2e/tests/`;
-needs Node 22+, and reports land in `packmerger-plugin/build/reports/plugwright/`. Two test-only plugins built from
-`packmerger-plugin/src/e2ePlugin/` are staged next to it: `PmApiTest` uses the public API from its own
-classloader, and an empty stand-in named `ItemsAdder` lets the other-pack-host check run. Neither is shipped.
+needs Node 22+, and reports land in `packmerger-plugin/build/reports/plugwright/` (each run keeps its own copy
+under `runs/`). Two test-only plugins built from `packmerger-plugin/src/e2ePlugin/` are staged next to it:
+`PmApiTest` uses the public API from its own classloader, and an empty stand-in named `ItemsAdder` lets the
+other-pack-host check run. Neither is shipped.
 
-The published plugwright 3.0.0 bots stop at Minecraft 26.1, so the suite runs on the
-[pcxgg fork of plugwright](https://github.com/pcxgg/plugwright) (branch `pcx/26.3`,
-version `3.1.0-pcx.1`), whose runner uses the pcxgg forks of mineflayer, minecraft-protocol
-and minecraft-data with 26.3 (protocol 777) support. Neither half is published yet, so check the
-fork out next to this repository (`../plugwright`) and build it once:
+The published plugwright 3.0.0 bots stop at Minecraft 26.1, so the suites run on the
+[pcxgg fork of plugwright](https://github.com/pcxgg/plugwright) (branch `pcx/26.3`, version `3.2.0-pcx.1`, the
+PCX test kit), whose runner uses the pcxgg forks of mineflayer, minecraft-protocol and minecraft-data with 26.3
+(protocol 777) support. Neither half is published yet, so check the fork out next to this repository
+(`../plugwright`) and build it once:
 
 ```bash
 cd ../plugwright
@@ -133,40 +135,39 @@ scripts/with-local-forks.sh npm run install:packages && npm run build:packages  
 (`file:../../../../../plugwright/runner-package`). After changing the runner, delete
 `packmerger-plugin/src/test/e2e/node_modules` so the next run reinstalls it.
 
-Ports are overridable so several checkouts can run the suite at once:
-`-Pe2ePort=25580 -Pe2eRconPort=25590 -Pe2eHttpPort=25581` (or the matching `ORG_GRADLE_PROJECT_e2e*`
-environment variables). The fixture packs declare `min_format` 84 / `max_format` 97, so the
-same suite also runs on 26.1.2 by changing `minecraftVersion` in `packmerger-plugin/build.gradle`.
+Every environment runs the kit's **error watcher**: a line at ERROR, or a stack trace, that names PackMerger or a
+class in `sh.pcx.packmerger` fails the test that was running and names the step (a test that makes PackMerger log
+an error on purpose allows exactly that line; `-Pplugwright.errorWatcher=false` turns the watcher off for one
+run). Every server also installs PlugwrightKit, the kit's helper plugin, which the load runs use.
 
-Smoke environments for the other platforms run `smoke.spec.ts` only and are not part of
-`plugwrightTest`:
+| Task | What runs |
+|---|---|
+| `plugwrightTest` | Paper 26.3: every spec outside `tests/on-demand/`, including the smoke suite |
+| `plugwrightTestFolia` | Folia 26.3 (latest build): `smoke.spec.ts` (`-Pe2eFoliaVersion=1.21.4` for another release) |
+| `plugwrightTestSpigot` | Spigot 26.3: `smoke.spec.ts`. Built with BuildTools on first use (a few minutes, cached under `src/test/e2e/generated/spigot-buildtools/`), or `-PspigotJar=/path/to/spigot.jar` |
+| `e2eMatrix` | `smoke.spec.ts` on Paper, Folia and Spigot 1.21.4, 1.21.11, 26.1.2, 26.2 and 26.3, one server at a time, Paper and Folia pinned by build and SHA-256. The 1.21.x servers run on Java 21: `-Pe2eJava21Home=<JDK 21>`, or they are left out. Spigot rows run for the jars given (`-Pspigot1214Jar`, `-Pspigot12111Jar`, `-Pspigot2612Jar`, `-Pspigot262Jar`, `-PspigotJar`), each pinned by the SHA-256 in `spigotBuiltSha256` (or `-P<row>Sha256` for a jar built elsewhere). Summary in `build/reports/plugwright/matrix-versions.md`; `-Pplugwright.env=paper-1_21_4` runs one row |
+| `e2eLoad` | `tests/on-demand/pack-load.spec.ts` on Paper, Folia and Spigot 26.3: 25 bots join and are offered the pack, which they accept and load, while the console re-merges and re-sends it every 20 s, for 2 minutes. Fails on the kit's thresholds (TPS, tick times, disconnects, bot deaths), on an error naming PackMerger, and when a bot never got the pack (`-Pplugwright.loadBots`, `-Pplugwright.loadDuration=<seconds>`) |
+| `e2eSoak` | the same for 30 minutes, judging the heap trend after GC (growing fails; a run shorter than 30 minutes reports it INCONCLUSIVE). `-Pplugwright.env=local` runs Paper only |
+| `plugwrightTestProxy` | `tests/on-demand/proxies.spec.ts` against a real Velocity 4.3.1 (Paper and Folia backends, modern forwarding) and a real BungeeCord (Paper and Spigot with `-PspigotJar`, else Paper), each with the PackMerger proxy jar and both backends running PackMerger: the lobby publishes its pack to the proxy, a joining player gets it from the proxy once, and a server switch offers nothing new (proxy handshake) |
 
-```bash
-./gradlew :packmerger-plugin:plugwrightTestPaper1214   # Paper 1.21.4, ports 25570/25580/28570
-./gradlew :packmerger-plugin:plugwrightTestFolia       # Folia 26.3 (downloaded from fill.papermc.io), 25575/25585/28575
-./gradlew :packmerger-plugin:plugwrightTestSpigot      # Spigot 26.3, 25586/25596/28586
-```
+Proxy behaviour a real proxy cannot be made to show on demand (forged, unsigned or misdirected messages, a relay
+with nobody online) is tested in `tests/proxy.spec.ts`, where the bot's own connection stands in for the proxy.
+What each suite covers, and its last results, are in [docs/TESTING.md](docs/TESTING.md); what to run before a
+release is in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md).
 
-Each takes another release of its platform: `-Pe2ePaperVersion=1.21.11`, `-Pe2eFoliaVersion=1.21.4`,
-`-Pe2eSpigotVersion=1.21.11` (the Paper environment keeps its `paper1214` name). The Spigot server is built
-with BuildTools on first use (a few minutes; cached under `src/test/e2e/generated/spigot-buildtools/` as
-`spigot-<version>.jar`), or pass `-PspigotJar=/path/to/spigot.jar`.
+Ports: Paper 25567 (RCON 25577, self-host HTTP 28567, PCX service stand-in 28568), Folia 25575/25585/28575,
+Spigot 25586/25596/28586, each overridable (`-Pe2ePort`, `-Pe2eRconPort`, `-Pe2eHttpPort`, `-Pe2eFoliaPort`, ...)
+so several checkouts can run at once. The matrix and the proxy environments use 25593-25595, 25599 and
+25604-25609 with self-host HTTP ports 28593-28599 (`-Pe2eBlock=<base>` moves them; base 25590).
 
-Spigot 1.21.4 needs Java 21 or older both to build (BuildTools) and to run (it refuses Java 25), while the
-plugwright server runs on the project's Java 25 toolchain. To run it: build the jar with BuildTools on a
-JDK 21 and put it in `spigot-buildtools/spigot-1.21.4.jar`, run
-`./gradlew :packmerger-plugin:plugwrightTestSpigot -Pe2eSpigotVersion=1.21.4` once (it provisions the
-server, then fails to start it), set `javaPath` in `packmerger-plugin/build/tmp/plugwright/spigot.json` to
-the JDK 21 `java`, and start the runner yourself with stdin held open (it stops the server when stdin ends):
-`tail -f /dev/null | node ../plugwright/runner-package/dist/cli.js --config packmerger-plugin/build/tmp/plugwright/spigot.json`.
-
-CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suite.
+CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suites.
 Even so, every Gradle invocation resolves the plugwright Gradle plugin, so each job first runs
 `.github/actions/bootstrap-forks`: it clones `pcxgg/plugwright` at a pinned commit, publishes the
 Gradle plugin to Maven local (JDK 17 toolchain), does the same for `pcxgg/MockBukkit` (the
-`mockbukkit-ref` the workflows pass) and caches the result per commit. Bump the `plugwright-ref`
-default in that action after changing the fork. To run the e2e suite in CI, a job
-would additionally have to build the fork's runner next to the checkout as above.
+`mockbukkit-ref` the workflows pass) and caches the result per commit. Its `plugwright-ref` must name a
+`pcx/26.3` commit whose version is the one `gradle/libs.versions.toml` asks for (3.2.0-pcx.1); until it is
+bumped to one, CI cannot resolve the Gradle plugin. To run the e2e suites in CI, a job would additionally have
+to build the fork's runner next to the checkout as above.
 
 ## Releasing
 
