@@ -27,7 +27,9 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *       to the PackMerger proxy plugin as a PUBLISH message, signed with
  *       {@code distribution.proxy-secret}. Plugin messages need a connected player; with
  *       nobody online the relay waits and goes out through the next player who joins
- *       (as soon as their connection registers the channel).</li>
+ *       (as soon as their connection registers the channel). If the carrier leaves within
+ *       seconds of the relay, the message may have been lost with its connection, so it is
+ *       relayed again through another player.</li>
  *   <li><b>Offers</b> (BungeeCord): Bungee can't send resource packs, so the Bungee plugin
  *       asks the backend to send the network pack with a signed OFFER message. Offers are
  *       honoured only with a secret configured and a valid signature, and only for the
@@ -181,7 +183,23 @@ public final class ProxyLink implements PluginMessageListener, Listener {
 
     @EventHandler
     public void onQuit(PlayerQuitEvent event) {
-        rejections.forget(event.getPlayer().getUniqueId());
+        Player quitting = event.getPlayer();
+        rejections.forget(quitting.getUniqueId());
+        if (!plugin.getConfigManager().isProxyNotify() || !relay.carrierLeft(quitting.getName(), Instant.now())) {
+            return;
+        }
+        logger.info("[proxy] " + quitting.getName() + " left right after carrying the pack to the proxy, which may "
+                + "not have received it; relaying it again through another player");
+        plugin.scheduler().runGlobal(() -> {
+            for (Player p : Bukkit.getOnlinePlayers()) {
+                if (!p.getUniqueId().equals(quitting.getUniqueId())
+                        && p.getListeningPluginChannels().contains(PackMessaging.CHANNEL)) {
+                    relayThrough(p, "the previous carrier left");
+                    return;
+                }
+            }
+            // Nobody else online: the next player who joins carries it (onJoin).
+        });
     }
 
     /** Warns on a player's first rejected message of the session; later ones are debug only. */

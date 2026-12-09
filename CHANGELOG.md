@@ -46,6 +46,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - Dependency updates: the S3 provider downloads MinIO 9.0.4 and its current libraries (OkHttp 5.5.1, Jackson 2.21.8, Guava 33.7.2, Bouncy Castle 1.86 and others), each checked against its SHA-256 as before.
 
 ### Fixed
+- The pack relay to the proxy (`distribution.proxy-notify`) could be lost: when the player carrying it left in the same moment, the proxy was closing that connection and dropped the message, while the backend counted it as delivered and never sent it again, so the proxy offered no network pack. Seen behind BungeeCord with 1.21.4 backends. A relay whose carrier leaves within five seconds is now sent again through another player (or the next one to join); the proxy takes the repeat as the same pack.
 - `/pm apply @a` (and any selector matching several players) failed on Paper and Folia with "Only one player is allowed": the Brigadier argument accepted a single player. It now takes several, as Spigot already did; `/pm preview` still requires exactly one.
 - Remote packs with `refresh: "on-reload"` were not fetched at startup, and `on-startup` packs were fetched again on every `/pm reload`. `on-reload` packs are now fetched on startup and on reload, `on-startup` packs on startup only, as documented.
 - `/pm apply` sent nothing while `distribution.enabled` was false, yet replied that the pack was sent. It now sends the pack; `distribution.enabled: false` turns off only the automatic sends, as the config comment says.

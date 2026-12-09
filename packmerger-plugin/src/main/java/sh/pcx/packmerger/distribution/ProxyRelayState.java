@@ -1,5 +1,6 @@
 package sh.pcx.packmerger.distribution;
 
+import java.time.Duration;
 import java.time.Instant;
 
 /**
@@ -12,13 +13,23 @@ import java.time.Instant;
  * same URL and SHA-1 doesn't send it again, a newer pack replaces a pending one, and
  * {@link #reset()} (on {@code /pm reload}) forces the next publish to be relayed, e.g.
  * after proxy-notify was switched on or the secret changed.</p>
+ *
+ * <p>A plugin message sent through a player whose connection the proxy is already closing is
+ * lost without an error (seen behind BungeeCord: the carrier quit in the same second). So when
+ * the carrier leaves within {@link #CARRIER_GRACE} of the relay, {@link #carrierLeft} makes the
+ * relay pending again and it goes out once more through another player. The proxy takes the
+ * same pack twice as "same pack", without offering it again.</p>
  */
 public final class ProxyRelayState {
 
     /** A relay waiting for a carrier player. */
     public record Pending(String key, String url, byte[] payload) {}
 
+    /** How long after a relay its carrier leaving may have taken the message with it. */
+    public static final Duration CARRIER_GRACE = Duration.ofSeconds(5);
+
     private Pending pending;
+    private Pending lastRelayed;
     private String lastRelayedKey;
     private Instant lastRelayedAt;
     private String lastRelayedVia;
@@ -54,15 +65,36 @@ public final class ProxyRelayState {
     public synchronized boolean markRelayed(Pending relayed, String via, Instant at) {
         if (pending != relayed) return false;
         pending = null;
+        lastRelayed = relayed;
         lastRelayedKey = relayed.key();
         lastRelayedAt = at;
         lastRelayedVia = via;
         return true;
     }
 
+    /**
+     * Called when a player leaves. If that player carried the last relay less than
+     * {@link #CARRIER_GRACE} ago and nothing newer is waiting, the relay is pending again.
+     *
+     * @return {@code true} if the relay must be sent again through another player
+     */
+    public synchronized boolean carrierLeft(String via, Instant at) {
+        if (pending != null || lastRelayed == null || lastRelayedAt == null || !via.equals(lastRelayedVia)) {
+            return false;
+        }
+        if (Duration.between(lastRelayedAt, at).compareTo(CARRIER_GRACE) > 0) {
+            return false;
+        }
+        pending = lastRelayed;
+        lastRelayed = null;
+        lastRelayedKey = null;
+        return true;
+    }
+
     /** Forgets what was relayed, so the next publish is relayed again. */
     public synchronized void reset() {
         lastRelayedKey = null;
+        lastRelayed = null;
         pending = null;
     }
 
