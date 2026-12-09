@@ -4,17 +4,22 @@ import { createRequire } from 'node:module';
 import { PROXY_PACK_ID } from '../support/proxy.js';
 
 // Real proxies (plugwright test kit), run by ./gradlew :packmerger-plugin:plugwrightTestProxy: a
-// Velocity (proxyVelocity: Paper lobby, Folia survival, modern forwarding) and a BungeeCord
-// (proxyBungee: Paper lobby, Spigot survival with -PspigotJar, else Paper) in front of two
-// backends, each proxy with PackMerger's proxy jar and both backends with PackMerger (see the
-// proxy section of build.gradle). The lobby publishes its pack to the proxy
-// (distribution.proxy-notify), both backends take the proxy's acknowledgement
-// (distribution.proxy-handshake), all signed with one secret. The proxy offers the network pack
-// itself on Velocity; on BungeeCord, which has no resource-pack API, it asks the backend to send it.
+// Velocity 4.3.1 (proxyVelocity: Paper lobby, Folia survival, modern forwarding, on 26.3;
+// proxyVelocity1214: the same on 1.21.4), a Velocity 3.4.0 (proxyVelocity3: Paper and Folia 1.21.4)
+// and a BungeeCord (proxyBungee: Paper lobby, Spigot survival with -PspigotJar, else Paper, on
+// 26.3; proxyBungee1214: the same on 1.21.4) in front of two backends, each proxy with PackMerger's
+// proxy jar and both backends with PackMerger (see the proxy section of build.gradle). The lobby
+// publishes its pack to the proxy (distribution.proxy-notify), both backends take the proxy's
+// acknowledgement (distribution.proxy-handshake), all signed with one secret. The proxy offers the
+// network pack itself on Velocity; on BungeeCord, which has no resource-pack API, it asks the
+// backend to send it.
 // What a real proxy cannot be made to do on demand (a forged or unsigned message, an offer for
 // another player, a relay with nobody online) stays in tests/proxy.spec.ts, where the bot's own
 // connection stands in for the proxy.
-const PROXIES = { environments: ['proxyVelocity', 'proxyBungee'], timeoutMs: 180_000 };
+const PROXIES = {
+  environments: ['proxyVelocity', 'proxyVelocity1214', 'proxyVelocity3', 'proxyBungee', 'proxyBungee1214'],
+  timeoutMs: 180_000,
+};
 
 const strip = (text: string) => text.replace(/§[0-9a-fk-orx]/gi, '');
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&');
