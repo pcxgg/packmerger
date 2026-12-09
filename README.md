@@ -172,7 +172,13 @@ end), publishes the Gradle plugin to Maven local (JDK 17 toolchain), and builds 
 must name a kit commit whose version is the one `gradle/libs.versions.toml` asks for (3.2.0-pcx.1). Where the
 key is not available (pull requests from forks, Dependabot) the kit is skipped with a notice and the build runs
 with `-Pe2eKit=false`, which leaves the e2e tasks out and still runs every unit test and builds the jars; the
-same switch works locally without the kit.
+same switch works locally without the kit. Running CI by hand with `without-test-kit` checked (`gh workflow run
+ci.yml --ref <branch> -f without-test-kit=true`) takes that path with the key present.
+
+No cache a fork's pull request can restore holds the private kit: nothing caches the kit's checkout or its Maven
+local publication, and a job that has the kit restores the Gradle cache but never saves it (its `~/.gradle` holds
+the kit's plugin jar). `.github/scripts/check_caches.py` checks the workflows for both and runs first in CI; the
+job's last step lists, by path, what its caches save.
 
 ## Releasing
 

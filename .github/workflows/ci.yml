@@ -6,6 +6,11 @@ on:
     branches: [master, 'feature/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      without-test-kit:
+        description: Build as a run without the PLUGWRIGHT_KIT_KEY secret does (a pull request from a fork, Dependabot)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,14 +23,33 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # No cache a fork's pull request can restore may hold the private test kit: see the script,
+      # and the setup-gradle step below.
+      - name: Check that no cache can hold the test kit
+        run: python3 .github/scripts/check_caches.py --self-test
+
+      # Decided before setup-gradle: a job with the kit never saves the Gradle cache.
+      - name: Does this run have the test kit's key?
+        id: kit
+        env:
+          KIT_KEY: ${{ !inputs.without-test-kit && secrets.PLUGWRIGHT_KIT_KEY || '' }}
+        run: |
+          if [ -n "$KIT_KEY" ]; then echo "kit=true" >> "$GITHUB_OUTPUT"; else echo "kit=false" >> "$GITHUB_OUTPUT"; fi
+
       - name: Set up Java 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: 25
 
+      # Any run can restore a cache written on the default branch, a fork's pull request included,
+      # and a job with the kit leaves its plugin jar, instrumented, in ~/.gradle. So such a job
+      # restores the Gradle cache but never saves it; only a run without the kit on the default
+      # branch (a without-test-kit dispatch) writes one, with nothing of the kit in it.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+        with:
+          cache-read-only: ${{ steps.kit.outputs.kit == 'true' || github.ref_name != github.event.repository.default_branch }}
 
       # Builds the private plugwright test kit (with its deploy key) and MockBukkit 26.3. Without
       # the key (pull requests from forks, Dependabot) the kit is skipped with a notice, and the
@@ -34,7 +58,7 @@ jobs:
         id: forks
         uses: ./.github/actions/bootstrap-forks
         with:
-          plugwright-kit-key: ${{ secrets.PLUGWRIGHT_KIT_KEY }}
+          plugwright-kit-key: ${{ !inputs.without-test-kit && secrets.PLUGWRIGHT_KIT_KEY || '' }}
           # The plugin's unit-test kit runs PackMerger on MockBukkit 26.3.
           mockbukkit-ref: 6ee205b8c35a56d76496975217e2f227cf2be1dc
 
@@ -49,4 +73,26 @@ jobs:
             ./gradlew build
           else
             ./gradlew build -Pe2eKit=false
+          fi
+
+      # What this job's caches save, by path (never their content): setup-gradle saves nothing in a
+      # job with the kit, and the MockBukkit cache is org/mockbukkit only. A job that does save the
+      # Gradle cache must have nothing of the kit in ~/.gradle or ~/.m2.
+      - name: What the caches save
+        if: always()
+        env:
+          KIT: ${{ steps.kit.outputs.kit }}
+          GRADLE_SAVES: ${{ !(steps.kit.outputs.kit == 'true' || github.ref_name != github.event.repository.default_branch) }}
+        run: |
+          echo "test kit in this job: $KIT; setup-gradle saves ~/.gradle: $GRADLE_SAVES"
+          echo "MockBukkit cache (path ~/.m2/repository/org/mockbukkit):"
+          find ~/.m2/repository/org/mockbukkit -maxdepth 3 2>/dev/null | sed "s|$HOME|~|" || true
+          if find ~/.m2/repository/org/mockbukkit -ipath '*drownek*' -o -ipath '*plugwright*' 2>/dev/null | grep -q .; then
+            echo "::error::the MockBukkit cache would hold the test kit"; exit 1
+          fi
+          kit_paths="$(find ~/.gradle ~/.m2 \( -ipath '*drownek*' -o -iname '*plugwright*' \) -prune 2>/dev/null | sed "s|$HOME|~|")"
+          echo "test kit paths in ~/.gradle and ~/.m2 (not saved by any cache of this job):"
+          echo "${kit_paths:-none}"
+          if [ "$GRADLE_SAVES" = true ] && echo "$kit_paths" | grep -q '\.gradle'; then
+            echo "::error::setup-gradle would save ~/.gradle with the test kit in it"; exit 1
           fi
