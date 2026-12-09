@@ -290,6 +290,8 @@ tasks.withType(JavaCompile).configureEach {
 //   ./gradlew :packmerger-plugin:e2eLoad               25 bots take the pack for 2 minutes
 //   ./gradlew :packmerger-plugin:e2eSoak               the same for 30 minutes, heap trend after GC
 //   ./gradlew :packmerger-plugin:e2eMatrix             the smoke suite on every supported server
+//   ./gradlew :packmerger-plugin:plugwrightTestProxy   a real Velocity and BungeeCord in front of
+//                                                      two backends each
 // (see the sections below).
 //
 // Ports. The Paper, Folia and Spigot environments keep the ports they always had (game, RCON and
@@ -298,9 +300,9 @@ tasks.withType(JavaCompile).configureEach {
 //   -Pe2ePort= -Pe2eRconPort= -Pe2eHttpPort= -Pe2eServicePort=
 //   -Pe2eFoliaPort= -Pe2eFoliaRconPort= -Pe2eFoliaHttpPort=
 //   -Pe2eSpigotPort= -Pe2eSpigotRconPort= -Pe2eSpigotHttpPort=
-// The version matrix uses ports of the block 25590-25609 that the
-// ports of other PCX plugins' environments leave free (25593 and 25604), and
-// self-host HTTP port 28593; -Pe2eBlock=<base> moves all of them (base 25590).
+// The version matrix and the proxy environments use ports of the block 25590-25609 that the
+// ports of other PCX plugins' environments leave free (25593-25595, 25599, 25604-25609), and
+// self-host HTTP ports 28593-28599; -Pe2eBlock=<base> moves all of them (base 25590).
 def e2ePort = (findProperty('e2ePort') ?: '25567') as int
 def e2eRconPort = (findProperty('e2eRconPort') ?: '25577') as int
 def e2eHttpPort = (findProperty('e2eHttpPort') ?: '28567') as int
@@ -622,6 +624,135 @@ tasks.register('e2eMatrix') {
             logger.warn("e2eMatrix: left out ${missing.join(', ')}: pass -Pe2eJava21Home=<JDK 21> to run 1.21.x")
         }
     }
+}
+
+// ------------------------------------------------------------------ proxy environments
+//
+// ./gradlew :packmerger-plugin:plugwrightTestProxy runs tests/on-demand/proxies.spec.ts against a
+// real proxy with PackMerger's proxy jar in front of two backends with PackMerger, one proxy
+// after the other; plugwrightTestProxyVelocity / plugwrightTestProxyBungee (with
+// -PtestFiles=proxies) run one. The lobby publishes its pack to the proxy (proxy-notify), both
+// backends take the proxy's handshake acknowledgement, all signed with one secret; the proxy runs
+// in network mode and accepts the pack from the lobby only. Pinned by build and SHA-256 like the
+// servers. Ports (the two never run at once, so their backends share ports):
+//   proxyVelocity  Velocity 4.3.1 on e2eBlock+4, modern forwarding; lobby (Paper 26.3) +5/+15,
+//                  survival (Folia 26.3) +9/+19
+//   proxyBungee    BungeeCord on +16, BungeeCord forwarding; lobby (Paper 26.3) +5/+15, survival
+//                  +9/+19 (Spigot with -PspigotJar, else Paper)
+// with self-host HTTP ports 28595 (lobby) and 28599 (survival).
+// What a real proxy cannot be made to do on demand (forged, unsigned or misdirected messages, a
+// relay with nobody online) stays in tests/proxy.spec.ts, against the bot's own connection.
+def velocityVersion = '4.3.1'
+def velocityBuild = 45
+def velocitySha256 = '0844bcabdcdb4f5b875906fd4c3365bc1bb76918e42bc595ed88ad195258dd75'
+def bungeeBuild = 2111
+def bungeeSha256 = '1d9dbc31b57b22a37553f160ac1b61762717e9e4a6a1341f3dd27a1f6f2671fd'
+def proxySecret = 'e2e-network-secret'
+// The fixture config.yml with the proxy link on; fails when a line it replaces is gone.
+def proxyBackendConfig = { boolean notify ->
+    return { String text ->
+        def out = text
+        [('  proxy-notify: false'): "  proxy-notify: ${notify}".toString(),
+         '  proxy-secret: ""': "  proxy-secret: \"${proxySecret}\"".toString(),
+         '  proxy-handshake:\n    enabled: false': '  proxy-handshake:\n    enabled: true'].each { from, to ->
+            if (!out.contains(from)) {
+                throw new GradleException("proxy e2e config: '${from}' is no longer in the fixture config.yml")
+            }
+            out = out.replace(from, to)
+        }
+        out
+    }
+}
+def proxyConfigProperties = "secret=${proxySecret}\nmode=network\naccept-from=lobby\n".toString()
+def backendFiles = { files, int port, int httpPort, boolean notify ->
+    stageE2eFiles(files, port, httpPort, 0, 1, proxyBackendConfig(notify))
+}
+def spigotJarGiven = findProperty('spigotJar')?.toString()
+def spigotJarSha256 = givenSha('spigotJarSha256', '26.3')
+['velocity', 'bungee'].each { evaluationDependsOn(":packmerger-${it}") }
+def proxyJarOf = { String module -> project(":packmerger-${module}").tasks.named('shadowJar').get().archiveFile.get().asFile }
+plugwright.environments { envs ->
+    envs.create('proxyVelocity', me.drownek.plugwright.local.ProxyMode.INSTANCE) { spec ->
+        spec.includeInMatrix.set(false)
+        spec.proxyType.set('velocity')
+        spec.proxyVersion.set(velocityVersion)
+        spec.proxyBuild.set(velocityBuild)
+        spec.proxySha256.set(velocitySha256)
+        spec.port.set(e2eBlock + 4)
+        spec.minecraftVersion.set('26.3')
+        spec.proxyPlugins.add(providers.provider { proxyJarOf('velocity') })
+        // Velocity's data folder is named after the plugin id.
+        spec.proxyFiles { files -> files.file('plugins/packmerger/config.properties', proxyConfigProperties) }
+        spec.backend('lobby') { b ->
+            b.serverBuild.set(paperBuild)
+            b.serverSha256.set(paperSha256)
+            b.port.set(e2eBlock + 5)
+            b.rconPort.set(e2eBlock + 15)
+            b.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            b.installKitHelper.set(true)
+            b.maxPlayers.set(40)
+            b.writeFiles { files -> backendFiles(files, e2eBlock + 5, e2eHttpBlock + 5, true) }
+        }
+        spec.backend('survival') { b ->
+            b.platform.set('folia')
+            b.serverBuild.set(foliaBuild)
+            b.serverSha256.set(foliaSha256)
+            b.port.set(e2eBlock + 9)
+            b.rconPort.set(e2eBlock + 19)
+            b.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            b.writeFiles { files -> backendFiles(files, e2eBlock + 9, e2eHttpBlock + 9, false) }
+        }
+    }
+    envs.create('proxyBungee', me.drownek.plugwright.local.ProxyMode.INSTANCE) { spec ->
+        spec.includeInMatrix.set(false)
+        spec.proxyType.set('bungeecord')
+        spec.proxyBuild.set(bungeeBuild)
+        spec.proxySha256.set(bungeeSha256)
+        spec.port.set(e2eBlock + 16)
+        spec.minecraftVersion.set('26.3')
+        spec.proxyPlugins.add(providers.provider { proxyJarOf('bungee') })
+        spec.proxyFiles { files -> files.file('plugins/PackMerger/config.properties', proxyConfigProperties) }
+        spec.backend('lobby') { b ->
+            b.serverBuild.set(paperBuild)
+            b.serverSha256.set(paperSha256)
+            b.port.set(e2eBlock + 5)
+            b.rconPort.set(e2eBlock + 15)
+            b.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            b.installKitHelper.set(true)
+            b.maxPlayers.set(40)
+            b.writeFiles { files -> backendFiles(files, e2eBlock + 5, e2eHttpBlock + 5, true) }
+        }
+        spec.backend('survival') { b ->
+            if (spigotJarGiven != null) {
+                b.platform.set('spigot')
+                b.serverJar.set(new File(spigotJarGiven))
+                if (spigotJarSha256 != null) {
+                    b.serverSha256.set(spigotJarSha256)
+                }
+            } else {
+                b.serverBuild.set(paperBuild)
+                b.serverSha256.set(paperSha256)
+            }
+            b.port.set(e2eBlock + 9)
+            b.rconPort.set(e2eBlock + 19)
+            b.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            b.writeFiles { files -> backendFiles(files, e2eBlock + 9, e2eHttpBlock + 9, false) }
+        }
+    }
+}
+tasks.matching { it.name.startsWith('plugwrightProvisionProxy') }.configureEach {
+    dependsOn ':packmerger-velocity:shadowJar', ':packmerger-bungee:shadowJar'
+}
+plugwright.matrices { m ->
+    m.register('proxy') { matrix ->
+        matrix.environments.addAll('proxyVelocity', 'proxyBungee')
+        matrix.testFiles.set('proxies')
+    }
+}
+tasks.register('plugwrightTestProxy') {
+    group = 'verification'
+    description = 'The proxy specs against a real Velocity and a real BungeeCord, each in front of two backends'
+    dependsOn 'plugwrightMatrixProxy'
 }
 
 // The shaded jar holds PackMerger's own classes (the plugin, the Bedrock converter, the shared
