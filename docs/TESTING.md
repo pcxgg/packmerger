@@ -54,8 +54,8 @@ covers only `pack-format-check: "warn"` shipping the pack).
 
 Not exercised anywhere in this repository: a real S3 bucket, a Polymath instance, Geyser or a
 Bedrock client, a Discord webhook, and a vanilla Minecraft client (the bots speak the protocol;
-they do not apply a pack). Velocity 3.x and BungeeCord builds other than the pinned ones are not
-run either.
+they do not apply a pack). Velocity and BungeeCord builds other than the pinned ones (Velocity 4.3.1
+build 45 and 3.4.0 build 566, BungeeCord build 2111) are not run either.
 
 ## End-to-end suites
 
@@ -67,26 +67,26 @@ cached, in `reliability.spec.ts`) and allows exactly that line.
 
 | Suite | Task | Servers | What it covers |
 |---|---|---|---|
-| Full suite | `plugwrightTest` | Paper 26.3 | Every spec in `tests/` (merging, priority, hot reload, plugin packs, remote packs, self-host serving, distribution and its retries, the public API, the PCX service against a stand-in, `/pm` commands and permissions, the proxy channel against a stand-in) and the smoke suite |
-| Smoke | `plugwrightTestFolia`, `plugwrightTestSpigot`, `e2eMatrix` | Folia and Spigot 26.3; Paper, Folia and Spigot 1.21.4, 1.21.11, 26.1.2, 26.2, 26.3 | Enable and the first publish with no error, a joining player's offer and its status, `/pm status`, `/pm apply @a`, tab completion, a required pack's prompt and the enforce-required kick, and configuration-phase delivery where the server has it (Paper and Folia 1.21.7 on) or the notice naming the platform PackMerger detected, which must be the one the server runs |
+| Full suite | `plugwrightTest`, `plugwrightTestFolia`, `plugwrightTestSpigot` | Paper, Folia and Spigot 26.3 | Every spec in `tests/` (merging, priority, hot reload, plugin packs, remote packs, self-host serving, distribution and its retries, the public API, the PCX service against a stand-in, `/pm` commands and permissions, the proxy channel against a stand-in) and the smoke suite |
+| Smoke | `e2eMatrix` (and part of the full suite) | Paper, Folia and Spigot 1.21.4, 1.21.11, 26.1.2, 26.2, 26.3 | Enable and the first publish with no error, a joining player's offer and its status, `/pm status`, `/pm apply @a`, tab completion, a required pack's prompt and the enforce-required kick, and configuration-phase delivery where the server has it (Paper and Folia 1.21.7 on) or the notice naming the platform PackMerger detected, which must be the one the server runs |
 | Load | `e2eLoad` | Paper, Folia, Spigot 26.3 | 25 bots join, are offered the pack and accept and load it, while the console re-merges and re-sends it to everyone every 20 s, for 2 minutes; the kit's thresholds (TPS 18, tick times, no disconnect, no bot death), every bot offered the pack, and at least one loaded pack per bot per re-send |
 | Soak | `e2eSoak` | Paper, Folia, Spigot 26.3 (`-Pplugwright.env=local`: Paper) | The load run for 30 minutes, judging the heap trend after GC |
-| Proxies | `plugwrightTestProxy` | Velocity 4.3.1 build 45 (Paper 26.3 and Folia 26.3 behind it), BungeeCord build 2111 (Paper 26.3 and Spigot 26.3) | The proxy jar loads, `/pmproxy status` and `/pmproxy reload`, the lobby relays its pack to the proxy, a player joining through the proxy is offered it once (by the proxy on Velocity, by the lobby on the proxy's signed request on BungeeCord), and neither the lobby nor the other backend sends a copy of its own, also after a server switch (proxy handshake) |
+| Proxies | `plugwrightTestProxy` | Velocity 4.3.1 build 45 (Paper and Folia, 26.3 and 1.21.4 behind it), Velocity 3.4.0 build 566 (Paper and Folia 1.21.4; it does not speak 26.x), BungeeCord build 2111 (Paper and Spigot, 26.3 and 1.21.4) | The proxy jar loads, `/pmproxy status` and `/pmproxy reload`, the lobby relays its pack to the proxy, a player joining through the proxy is offered it once (by the proxy on Velocity, by the lobby on the proxy's signed request on BungeeCord), and neither the lobby nor the other backend sends a copy of its own, also after a server switch (proxy handshake) |
 
 `tests/proxy.spec.ts` stays in the full suite for what a real proxy cannot be made to do on
 demand: forged, unsigned and misdirected messages, a relay with nobody online, a missing
 acknowledgement. There the bot's own connection stands in for the proxy.
 
-Last runs (1.4.0, 2026-12-08, plugwright 3.2.0-pcx.1):
+Last runs (1.4.0, plugwright 3.2.0-pcx.1; 2026-12-09 for the full suites, the matrix and the proxies, in PackMerger's port block 25570-25589; 2026-12-08 for load and soak):
 
 | Suite | Result |
 |---|---|
 | `plugwrightTest` (Paper 26.3) | 79 passed (72 and the 7 smoke tests) |
-| `plugwrightTestFolia`, `plugwrightTestSpigot` (26.3) | 7 of 7 each |
-| `e2eMatrix` | 7 of 7 on each of 15 servers: Paper 1.21.4 (build 232), 1.21.11 (132), 26.1.2 (74), 26.2 (135), 26.3 (273); Folia 1.21.4 (6), 1.21.11 (14), 26.1.2 (8), 26.2 (7), 26.3 (30); Spigot 1.21.4, 1.21.11, 26.1.2, 26.2 (BuildTools build 201) and 26.3 (4665), the 1.21.x servers on Java 21.0.13 and the 26.x servers on Java 25.0.5 |
+| `plugwrightTestFolia`, `plugwrightTestSpigot` (26.3) | the full suite, 79 passed each (Folia build latest; Spigot 4665, SHA-256 f3ed3791…) |
+| `e2eMatrix` | 7 of 7 on each of 15 servers: Paper 1.21.4 (build 232), 1.21.11 (132), 26.1.2 (74), 26.2 (135), 26.3 (273); Folia 1.21.4 (6), 1.21.11 (14), 26.1.2 (8), 26.2 (7), 26.3 (30); Spigot 1.21.4, 1.21.11, 26.1.2, 26.2 (BuildTools build 201) and 26.3 (4665), the 1.21.x servers on Java 21.0.11 and the 26.x servers on Java 25.0.5 |
 | `e2eLoad` | passed on each: TPS 20 throughout; Paper MSPT 6.48 ms average, 15.41 ms p95; tick gap p95 50.31 ms (Paper), 51.28 ms (Folia), 53.4 ms (Spigot); 0 failed bot actions of about 3500, no disconnect, no death; 25 bots offered and loading the pack at join and after each of the six re-sends |
 | `e2eSoak` (Paper 26.3 only, 30 minutes) | passed, heap trend flat: 26.07 MB/hour after GC (R² 0.88; 59 samples over 29 minutes, levelling off at about 437 MB in the second quarter hour), below the 100 MB/hour limit; TPS 20, MSPT 6.2 ms average, 17.72 ms p95, 0 of 52189 bot actions failed; 25 bots offered and loading the pack 88 times each (87 re-merges and re-sends) |
-| `plugwrightTestProxy` | 3 of 3 on Velocity and on BungeeCord |
+| `plugwrightTestProxy` | 3 of 3 on each of five: Velocity 4.3.1 with 26.3 and with 1.21.4 backends, Velocity 3.4.0 (on Java 21) with 1.21.4 backends, BungeeCord 2111 with 26.3 and with 1.21.4 backends (Spigot as survival). The first BungeeCord 1.21.4 run found the relay to the proxy lost when its carrier left at once (fixed, see the changelog) |
 
 ## Manual smoke test (per release)
 

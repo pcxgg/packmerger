@@ -143,8 +143,8 @@ run). Every server also installs PlugwrightKit, the kit's helper plugin, which t
 | Task | What runs |
 |---|---|
 | `plugwrightTest` | Paper 26.3: every spec outside `tests/on-demand/`, including the smoke suite |
-| `plugwrightTestFolia` | Folia 26.3 (latest build): `smoke.spec.ts` (`-Pe2eFoliaVersion=1.21.4` for another release) |
-| `plugwrightTestSpigot` | Spigot 26.3: `smoke.spec.ts`. Built with BuildTools on first use (a few minutes, cached under `src/test/e2e/generated/spigot-buildtools/`), or `-PspigotJar=/path/to/spigot.jar` |
+| `plugwrightTestFolia` | Folia 26.3 (latest build): the full suite, as on Paper (`-Pe2eFoliaVersion=1.21.4` for another release) |
+| `plugwrightTestSpigot` | Spigot 26.3: the full suite, as on Paper. Built with BuildTools on first use (a few minutes, cached under `src/test/e2e/generated/spigot-buildtools/`), or `-PspigotJar=/path/to/spigot.jar` |
 | `e2eMatrix` | `smoke.spec.ts` on Paper, Folia and Spigot 1.21.4, 1.21.11, 26.1.2, 26.2 and 26.3, one server at a time, Paper and Folia pinned by build and SHA-256. The 1.21.x servers run on Java 21: `-Pe2eJava21Home=<JDK 21>`, or they are left out. Spigot rows run for the jars given (`-Pspigot1214Jar`, `-Pspigot12111Jar`, `-Pspigot2612Jar`, `-Pspigot262Jar`, `-PspigotJar`), each pinned by the SHA-256 in `spigotBuiltSha256` (or `-P<row>Sha256` for a jar built elsewhere). Summary in `build/reports/plugwright/matrix-versions.md`; `-Pplugwright.env=paper-1_21_4` runs one row |
 | `e2eLoad` | `tests/on-demand/pack-load.spec.ts` on Paper, Folia and Spigot 26.3: 25 bots join and are offered the pack, which they accept and load, while the console re-merges and re-sends it every 20 s, for 2 minutes. Fails on the kit's thresholds (TPS, tick times, disconnects, bot deaths), on an error naming PackMerger, and when a bot never got the pack (`-Pplugwright.loadBots`, `-Pplugwright.loadDuration=<seconds>`) |
 | `e2eSoak` | the same for 30 minutes, judging the heap trend after GC (growing fails; a run shorter than 30 minutes reports it INCONCLUSIVE). `-Pplugwright.env=local` runs Paper only |

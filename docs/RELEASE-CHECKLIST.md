@@ -11,15 +11,17 @@ covers, is in [TESTING.md](TESTING.md) and the README's "End-to-end tests".
       kit's contracts) and `verifyShadedJar` for the plugin, Velocity and BungeeCord jars.
 - [ ] The end-to-end suites pass with the error watcher on (no `-Pplugwright.errorWatcher=false`):
       `./gradlew :packmerger-plugin:plugwrightTest` (Paper 26.3, the full suite),
-      `plugwrightTestFolia` and `plugwrightTestSpigot` (Folia and Spigot 26.3, the smoke suite).
+      `plugwrightTestFolia` and `plugwrightTestSpigot` (Folia and Spigot 26.3, the full suite as well).
 - [ ] `./gradlew :packmerger-plugin:e2eMatrix -Pe2eJava21Home=<JDK 21>` with the Spigot jars
       (`-Pspigot1214Jar`, `-Pspigot12111Jar`, `-Pspigot2612Jar`, `-Pspigot262Jar`, `-PspigotJar`):
       every row of `build/reports/plugwright/matrix-versions.md` passed, Paper, Folia and Spigot
       from 1.21.4 to 26.3. A version the README claims and the matrix did not run is not tested.
 - [ ] `./gradlew :packmerger-plugin:e2eLoad` (with `-PspigotJar`): 25 bots take the pack on Paper,
       Folia and Spigot 26.3 while it is re-merged, within the thresholds.
-- [ ] `./gradlew :packmerger-plugin:plugwrightTestProxy` (with `-PspigotJar`): a real Velocity and
-      a real BungeeCord, each in front of two backends, pass `proxies.spec.ts`.
+- [ ] `./gradlew :packmerger-plugin:plugwrightTestProxy -Pe2eJava21Home=<JDK 21>` (with `-PspigotJar`
+      and `-Pspigot1214Jar`): a real Velocity 4.3.1, Velocity 3.4.0 and BungeeCord, each in front of
+      two backends, on 26.3 and on 1.21.4 (Velocity 3.4.0 on 1.21.4 only), pass `proxies.spec.ts`;
+      `build/reports/plugwright/matrix-proxy.md` lists all five environments.
 - [ ] For a release that changes merging, uploading or distribution: `./gradlew
       :packmerger-plugin:e2eSoak -Pplugwright.env=local` (30 minutes on Paper) reports the heap
       trend flat, not growing. A shorter run says INCONCLUSIVE, which is not a pass.
