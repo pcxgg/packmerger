@@ -287,6 +287,8 @@ tasks.withType(JavaCompile).configureEach {
 // running, naming its step; a test that provokes one on purpose allows exactly that line) and the
 // PlugwrightKit helper plugin (tick-time samples, parking the load run's bots). Specs in
 // src/test/e2e/tests/on-demand run only through the tasks that name them:
+//   ./gradlew :packmerger-plugin:e2eLoad               25 bots take the pack for 2 minutes
+//   ./gradlew :packmerger-plugin:e2eSoak               the same for 30 minutes, heap trend after GC
 //   ./gradlew :packmerger-plugin:e2eMatrix             the smoke suite on every supported server
 // (see the sections below).
 //
@@ -359,6 +361,13 @@ plugwright {
     errorWatcher {
         packages.add('sh.pcx.packmerger')
         plugins.add('PackMerger')
+    }
+    // The load run's size and length (e2eLoad; -Pplugwright.loadBots, -Pplugwright.loadDuration)
+    // and the soak run's (e2eSoak; -Pplugwright.soakDuration): the kit's defaults, written out.
+    kit {
+        loadBots.set(25)
+        loadDurationSeconds.set(120)
+        soakDurationSeconds.set(1800)
     }
     environments { envs ->
         envs.create('local', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
@@ -473,6 +482,38 @@ def stageSpigotServer = tasks.register('stageSpigotServer') {
 tasks.matching { it.name == 'plugwrightProvisionSpigot' }.configureEach { dependsOn stageSpigotServer }
 tasks.matching { it.name in ['plugwrightTestFolia', 'plugwrightTestSpigot'] }.configureEach {
     testFiles.set('smoke')
+}
+
+// ------------------------------------------------------------------ on-demand suites
+//
+// The specs in src/test/e2e/tests/on-demand run only when a file filter names them, so the
+// plugwrightTest tasks stay quick. These tasks name them, on the Paper, Folia and Spigot 26.3
+// environments above, one after another (Spigot as for plugwrightTestSpigot: -PspigotJar or
+// BuildTools). Narrow one with -Pplugwright.env=local; reports in build/reports/plugwright/
+// (matrix-<name>.md, and the kit's own under kit/<environment>/).
+//   e2eLoad   tests/on-demand/pack-load.spec.ts: 25 bots join, are offered the pack and load it,
+//             while the console re-merges and re-sends it every 20 s, for 2 minutes
+//             (-Pplugwright.loadBots=<n>, -Pplugwright.loadDuration=<seconds>)
+//   e2eSoak   tests/on-demand/soak.spec.ts: the same for 30 minutes (-Pplugwright.soakDuration=
+//             <seconds>); a run of 30 minutes or more judges the heap trend after GC (growing
+//             fails it, flat passes), a shorter run reports it INCONCLUSIVE
+// No menus, so no e2eFuzz. (The load spec is not called load.spec.ts: file filters match by
+// substring, and "load" would also run hot-reload and reload-broken-config.)
+plugwright.matrices { m ->
+    [load: 'pack-load', soak: 'soak'].each { name, files ->
+        m.register(name) { matrix ->
+            matrix.environments.addAll('local', 'folia', 'spigot')
+            matrix.testFiles.set(files)
+        }
+    }
+}
+[e2eLoad: ['plugwrightMatrixLoad', 'The load run (25 bots take the pack, 2 minutes) on Paper, Folia and Spigot'],
+ e2eSoak: ['plugwrightMatrixSoak', 'The soak run (30 minutes, heap trend) on Paper, Folia and Spigot']].each { name, info ->
+    tasks.register(name) {
+        group = 'verification'
+        description = info[1]
+        dependsOn info[0]
+    }
 }
 
 // ------------------------------------------------------------------ version matrix
