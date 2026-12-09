@@ -155,11 +155,13 @@ with nobody online) is tested in `tests/proxy.spec.ts`, where the bot's own conn
 What each suite covers, and its last results, are in [docs/TESTING.md](docs/TESTING.md); what to run before a
 release is in [docs/RELEASE-CHECKLIST.md](docs/RELEASE-CHECKLIST.md).
 
-Ports: every environment uses PackMerger's block of the PCX port registry, 25570-25589 (RCON is the game port
-plus 10), with its self-host HTTP ports 3000 higher (28570-28589): Paper 25570, Folia 25571, Spigot 25572, the
-version matrix 25573, Velocity 25574 with backends 25575 and 25576, BungeeCord 25577 with backends 25578 and
-25579; the PCX service stand-in is 28580. `-Pe2eBlock=<base>` moves all of them (so several checkouts can run
-at once), and `-Pe2ePort`, `-Pe2eRconPort`, `-Pe2eHttpPort`, `-Pe2eFoliaPort`, ... move one server.
+Ports: PackMerger has two blocks in the PCX port registry. The servers use 25570-25589 (RCON is the game port
+plus 10): Paper 25570, Folia 25571, Spigot 25572, the version matrix 25573, Velocity 25574 with backends 25575
+and 25576, BungeeCord 25577 with backends 25578 and 25579. What listens over HTTP uses 25520-25539, at the same
+offset as its server: the self-host pack servers 25520 (Paper) to 25529, and the PCX service stand-ins 25530
+(Paper), 25531 (Folia) and 25532 (Spigot). `-Pe2eBlock=<base>` and `-Pe2eHttpBlock=<base>` move the two blocks
+(so several checkouts can run at once), and `-Pe2ePort`, `-Pe2eRconPort`, `-Pe2eHttpPort`, `-Pe2eFoliaPort`, ...
+move one server. `./gradlew check` fails when a port leaves its block (`verifyE2ePorts`).
 
 CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suites. The build
 applies the plugwright test kit's Gradle plugin, which lives in the private `pcxgg/plugwright-kit`, so each job

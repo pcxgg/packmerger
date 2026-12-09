@@ -307,23 +307,29 @@ apply plugin: 'io.github.drownek.plugwright'
 //                                                      two backends each
 // (see the sections below).
 //
-// Ports. Every environment lives in PackMerger's block of the PCX port registry (twenty ports,
-// 25570-25589; RCON is the game port + 10), and its self-host HTTP ports in the block 3000 higher
-// (28570-28589). -Pe2eBlock=<base> moves all of them, so several checkouts can run at once:
-//   +0 / +10   local (Paper 26.3)          HTTP +3000, PCX service stand-in +3010
-//   +1 / +11   folia                       HTTP +3001, PCX service stand-in +3011
-//   +2 / +12   spigot                      HTTP +3002, PCX service stand-in +3012
-//   +3 / +13   the version matrix          HTTP +3003
-//   +4         a Velocity proxy; lobby +5 / +15 (HTTP +3005), survival +6 / +16 (HTTP +3006)
-//   +7         BungeeCord; lobby +8 / +18 (HTTP +3008), survival +9 / +19 (HTTP +3009)
-// (+14 and +17, the template's proxy databases, stay free: the proxy environments need none.)
+// Ports. PackMerger has two blocks of twenty in the PCX port registry
+// (~/.claude/skills/pcx-plugin/references/environment.md): the servers' block, 25570-25589
+// (-Pe2eBlock=<base>; RCON is the game port + 10), and the HTTP block, 25520-25539
+// (-Pe2eHttpBlock=<base>), for what PackMerger's servers and the specs listen on over HTTP: each
+// server's self-host pack server at the HTTP block's offset of its game port, and the PCX service
+// stand-ins. The two properties move everything, so several checkouts can run at once:
+//   +0 / +10   local (Paper 26.3)          HTTP block +0, PCX service stand-in +10
+//   +1 / +11   folia                       HTTP block +1, PCX service stand-in +11
+//   +2 / +12   spigot                      HTTP block +2, PCX service stand-in +12
+//   +3 / +13   the version matrix          HTTP block +3
+//   +4         a Velocity proxy; lobby +5 / +15 (HTTP block +5), survival +6 / +16 (HTTP block +6)
+//   +7         BungeeCord; lobby +8 / +18 (HTTP block +8), survival +9 / +19 (HTTP block +9)
+// (+14 and +17, the template's proxy databases, stay free: the proxy environments need none; so
+// do HTTP block +4, +7 and +13 to +19.)
 // One server can still be moved on its own:
 //   -Pe2ePort= -Pe2eRconPort= -Pe2eHttpPort= -Pe2eServicePort=
 //   -Pe2eFoliaPort= -Pe2eFoliaRconPort= -Pe2eFoliaHttpPort= -Pe2eFoliaServicePort=
 //   -Pe2eSpigotPort= -Pe2eSpigotRconPort= -Pe2eSpigotHttpPort= -Pe2eSpigotServicePort=
 def e2eBlock = (findProperty('e2eBlock') ?: '25570') as int
-def e2eHttpBlock = e2eBlock + 3000
+def e2eHttpBlock = (findProperty('e2eHttpBlock') ?: '25520') as int
 def portOf = { String name, int fallback -> (findProperty(name) ?: fallback) as int }
+// The HTTP port of the server on game port gamePort: the same offset in the HTTP block.
+def httpPortOf = { int gamePort -> e2eHttpBlock + (gamePort - e2eBlock) }
 def e2ePort = portOf('e2ePort', e2eBlock)
 def e2eRconPort = portOf('e2eRconPort', e2eBlock + 10)
 def e2eHttpPort = portOf('e2eHttpPort', e2eHttpBlock)
@@ -542,7 +548,7 @@ plugwright.matrices { m ->
 //
 // ./gradlew :packmerger-plugin:e2eMatrix runs smoke.spec.ts on every supported server, from the
 // oldest supported version (1.21.4) to 26.3, one at a time on ports e2eBlock+3 (game), +13
-// (RCON) and HTTP +3003, and writes build/reports/plugwright/matrix-versions.md: platform,
+// (RCON) and e2eHttpBlock+3 (HTTP), and writes build/reports/plugwright/matrix-versions.md: platform,
 // version, build, Java and result. Paper and Folia are pinned by build and SHA-256 and
 // downloaded by plugwright. 1.21.x runs on Java 21: pass -Pe2eJava21Home=<JDK 21>, or the
 // 1.21.x targets are left out. 26.x runs on the JVM that runs Gradle, or -Pe2eJava25Home.
@@ -620,7 +626,7 @@ plugwright.environments { envs ->
             spec.port.set(e2eBlock + 3)
             spec.rconPort.set(e2eBlock + 13)
             spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
-            spec.writeFiles { files -> stageE2eFiles(files, e2eBlock + 3, e2eHttpBlock + 3, 0, 1) }
+            spec.writeFiles { files -> stageE2eFiles(files, e2eBlock + 3, httpPortOf(e2eBlock + 3), 0, 1) }
             spec.installKitHelper.set(true)
             spec.startTimeoutSeconds.set(300)
         }
@@ -663,8 +669,8 @@ tasks.register('e2eMatrix') {
 // The bots speak the backends' version (a proxy does not translate). The 1.21.4 environments run
 // their backends on Java 21: without -Pe2eJava21Home they are left out, with a warning.
 // Ports: the Velocity environments share e2eBlock+4 (proxy), lobby +5/+15, survival +6/+16; the
-// BungeeCord ones +7, lobby +8/+18, survival +9/+19; each backend's self-host HTTP port is 3000
-// above its game port. Environments of one family never run at once (the matrix runs them in turn).
+// BungeeCord ones +7, lobby +8/+18, survival +9/+19; each backend's self-host HTTP port is the
+// same offset in the HTTP block (e2eHttpBlock+5, +6, +8, +9). Environments of one family never run at once (the matrix runs them in turn).
 // What a real proxy cannot be made to do on demand (forged, unsigned or misdirected messages, a
 // relay with nobody online) stays in tests/proxy.spec.ts, against the bot's own connection.
 def proxyVersions = [
@@ -773,7 +779,7 @@ plugwright.environments { envs ->
                         b.installKitHelper.set(true)
                         b.maxPlayers.set(40)
                     }
-                    b.writeFiles { files -> backendFiles(files, port, port + 3000, backend.notify) }
+                    b.writeFiles { files -> backendFiles(files, port, httpPortOf(port), backend.notify) }
                 }
             }
         }
@@ -800,9 +806,10 @@ tasks.register('plugwrightTestProxy') {
     }
 }
 
-// Every e2e server must stay inside PackMerger's block of the PCX port registry (e2eBlock to
-// e2eBlock+19) and its self-host HTTP mirror (+3000), or suites of other plugins running at the
-// same time collide with it. Part of check, so a port added outside the block fails the build.
+// Every e2e port must stay inside PackMerger's two blocks of the PCX port registry: game and RCON
+// ports in e2eBlock to e2eBlock+19, HTTP ports (self-host and service stand-ins) in e2eHttpBlock
+// to e2eHttpBlock+19, or suites of other plugins running at the same time collide with it. Part of
+// check, so a port added outside its block fails the build.
 def e2ePortsOf = { spec ->
     def ports = [:]
     if (spec.hasProperty('backends')) {
@@ -817,26 +824,49 @@ def e2ePortsOf = { spec ->
     }
     ports
 }
+def e2eHttpPortsOf = { spec ->
+    def ports = [:]
+    if (spec.hasProperty('backends')) {
+        spec.backends.each { b -> ports["${spec.name} ${b.name} HTTP"] = httpPortOf(b.port.get()) }
+    }
+    ports
+}
 def verifyE2ePorts = tasks.register('verifyE2ePorts') {
     group = 'verification'
-    description = "Checks that every e2e server uses a port of PackMerger's registry block"
+    description = "Checks that every e2e port is in one of PackMerger's two registry blocks"
     def block = (e2eBlock..(e2eBlock + 19))
+    def httpBlock = (e2eHttpBlock..(e2eHttpBlock + 19))
     def ports = [:]
-    plugwright.environments.all.each { entry -> ports.putAll(e2ePortsOf(entry.spec)) }
-    ports.putAll([local: e2eHttpPort, folia: foliaHttpPort, spigot: spigotHttpPort, service: e2eServicePort,
-                   'folia service': foliaServicePort, 'spigot service': spigotServicePort]
-        .collectEntries { k, v -> ["${k} HTTP".toString(), v - 3000] })
+    def httpPorts = [:]
+    plugwright.environments.all.each { entry ->
+        ports.putAll(e2ePortsOf(entry.spec))
+        httpPorts.putAll(e2eHttpPortsOf(entry.spec))
+    }
+    httpPorts.putAll([local: e2eHttpPort, folia: foliaHttpPort, spigot: spigotHttpPort,
+                      'version matrix': httpPortOf(e2eBlock + 3), 'local service': e2eServicePort,
+                      'folia service': foliaServicePort, 'spigot service': spigotServicePort]
+        .collectEntries { k, v -> ["${k} HTTP".toString(), v] })
     inputs.property('ports', ports.collectEntries { k, v -> [k.toString(), v] })
-    inputs.property('block', "${e2eBlock}")
+    inputs.property('httpPorts', httpPorts.collectEntries { k, v -> [k.toString(), v] })
+    inputs.property('blocks', "${e2eBlock} ${e2eHttpBlock}")
     def stamp = layout.buildDirectory.file('verify/e2e-ports.txt')
     outputs.file(stamp)
     doLast {
-        def outside = ports.findAll { k, v -> !(v in block) }
-        if (!outside.isEmpty()) {
-            throw new GradleException("e2e ports outside the block ${block.from}-${block.to}: " +
-                outside.collect { k, v -> "${k} ${k.toString().endsWith('HTTP') ? v + 3000 : v}" }.join(', '))
+        def problems = []
+        if (block.from <= httpBlock.to && httpBlock.from <= block.to) {
+            problems << "the HTTP block ${httpBlock.from}-${httpBlock.to} overlaps the server block ${block.from}-${block.to}"
         }
-        stamp.get().asFile.text = ports.collect { k, v -> "${k} ${v}" }.join('\n') + '\n'
+        ports.findAll { k, v -> !(v in block) }.each { k, v ->
+            problems << "${k} ${v} is outside the server block ${block.from}-${block.to}"
+        }
+        httpPorts.findAll { k, v -> !(v in httpBlock) }.each { k, v ->
+            problems << "${k} ${v} is outside the HTTP block ${httpBlock.from}-${httpBlock.to}"
+        }
+        def all = (ports + httpPorts)
+        if (!problems.isEmpty()) {
+            throw new GradleException("e2e ports: " + problems.join('; '))
+        }
+        stamp.get().asFile.text = all.collect { k, v -> "${k} ${v}" }.join('\n') + '\n'
     }
 }
 tasks.named('check') { dependsOn verifyE2ePorts }

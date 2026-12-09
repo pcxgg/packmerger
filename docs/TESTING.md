@@ -77,7 +77,7 @@ cached, in `reliability.spec.ts`) and allows exactly that line.
 demand: forged, unsigned and misdirected messages, a relay with nobody online, a missing
 acknowledgement. There the bot's own connection stands in for the proxy.
 
-Last runs (1.4.0, plugwright 3.2.0-pcx.1; 2026-12-09 for the full suites, the matrix and the proxies, in PackMerger's port block 25570-25589; 2026-12-08 for load and soak):
+Last runs (1.4.0, plugwright 3.2.0-pcx.1; 2026-12-09 for the full suites, the matrix and the proxies, in PackMerger's port block 25570-25589 with the self-host HTTP ports then at 28570-28589 (now 25520-25539); 2026-12-08 for load and soak):
 
 | Suite | Result |
 |---|---|
