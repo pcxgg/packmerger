@@ -267,37 +267,72 @@ tasks.withType(JavaCompile).configureEach {
     options.release = name in ['compileTestJava', 'compileTestFixturesJava'] ? 25 : 21
 }
 
-// End-to-end tests: plugwright boots a real Paper server with the shaded jar and
-// drives it with mineflayer bots. Specs live in src/test/e2e; run with
-// ./gradlew :packmerger-plugin:plugwrightTest (reports in build/reports/plugwright/).
-// Ports are overridable so several checkouts (git worktrees) can run the suite at once:
-//   ./gradlew :packmerger-plugin:plugwrightTest -Pe2ePort=25580 -Pe2eRconPort=25590 -Pe2eHttpPort=25581 -Pe2eServicePort=25582
+// ------------------------------------------------------------------ end-to-end tests
+//
+// plugwright boots a real server with the shaded jar and drives it with mineflayer bots. Specs
+// live in src/test/e2e/tests; the runner is linked from a plugwright checkout next to this
+// repository (../plugwright, the pcxgg fork; see src/test/e2e/package.json). Reports go to
+// build/reports/plugwright/ (each run keeps its own copy under runs/).
+//   ./gradlew :packmerger-plugin:plugwrightTest        Paper 26.3: the full suite (latest build)
+//   ./gradlew :packmerger-plugin:plugwrightTestFolia   Folia 26.3: smoke.spec.ts
+//       (-Pe2eFoliaVersion=1.21.4 for another release)
+//   ./gradlew :packmerger-plugin:plugwrightTestSpigot  Spigot 26.3: smoke.spec.ts (built with
+//       BuildTools on first use, ~3 min, cached under generated/spigot-buildtools; or
+//       -PspigotJar=<server jar>; -Pe2eSpigotVersion=1.21.11 for another release, which
+//       BuildTools must be able to build with the running JDK)
+// Narrow a run with -PtestFiles=<spec name>.
+//
+// The test kit (plugwright 3.2.0-pcx.1): every environment runs the error watcher (an ERROR or
+// SEVERE line, or a stack trace, that names PackMerger or its package fails the test that was
+// running, naming its step; a test that provokes one on purpose allows exactly that line) and the
+// PlugwrightKit helper plugin (tick-time samples, parking the load run's bots). Specs in
+// src/test/e2e/tests/on-demand run only through the tasks that name them:
+//   ./gradlew :packmerger-plugin:e2eMatrix             the smoke suite on every supported server
+// (see the sections below).
+//
+// Ports. The Paper, Folia and Spigot environments keep the ports they always had (game, RCON and
+// the self-host HTTP port of the staged config.yml) and can be moved so several checkouts run at
+// once:
+//   -Pe2ePort= -Pe2eRconPort= -Pe2eHttpPort= -Pe2eServicePort=
+//   -Pe2eFoliaPort= -Pe2eFoliaRconPort= -Pe2eFoliaHttpPort=
+//   -Pe2eSpigotPort= -Pe2eSpigotRconPort= -Pe2eSpigotHttpPort=
+// The version matrix uses ports of the block 25590-25609 that the
+// ports of other PCX plugins' environments leave free (25593 and 25604), and
+// self-host HTTP port 28593; -Pe2eBlock=<base> moves all of them (base 25590).
 def e2ePort = (findProperty('e2ePort') ?: '25567') as int
 def e2eRconPort = (findProperty('e2eRconPort') ?: '25577') as int
 def e2eHttpPort = (findProperty('e2eHttpPort') ?: '28567') as int
 // The PCX service client of the e2e servers never reaches api.pcx.sh: the 'local' server asks
 // 127.0.0.1:<e2eServicePort>, where service.spec.ts runs a stand-in while it needs one and nothing
-// listens otherwise; the smoke servers ask port 1, where nothing ever listens.
+// listens otherwise; the other servers ask port 1, where nothing ever listens.
 def e2eServicePort = (findProperty('e2eServicePort') ?: '28568') as int
 def serviceJvmArg = { int port -> "-Dpackmerger.service.url=http://127.0.0.1:${port}".toString() }
 def e2eFixtures = file('src/test/e2e/fixtures')
 // distribution.spec's first test joins a bot before the startup merge, which the fixture
-// delays by 30 s (plugin-packs.merge-delay-seconds; startup to "Done" alone can take 20 s on a busy machine). Filtered runs that don't include that
-// spec merge immediately instead, so they don't wait for a pack.
+// delays by 30 s (plugin-packs.merge-delay-seconds; startup to "Done" alone can take 20 s on a
+// busy machine). Filtered runs that don't include that spec, and the on-demand tasks, merge
+// immediately instead, so they don't wait for a pack.
 def e2eTestFiles = findProperty('testFiles')?.toString()
 def e2eTestNames = findProperty('testNames')?.toString()
-def e2eMergeDelay = (e2eTestNames == null && (e2eTestFiles == null || e2eTestFiles.contains('distribution'))) ? 30 : 0
+def e2eOnDemand = gradle.startParameter.taskNames.any { name ->
+    def task = name.substring(name.lastIndexOf(':') + 1)
+    task.startsWith('e2e') || task.startsWith('plugwrightMatrix') || task.startsWith('plugwrightTestProxy')
+}
+def e2eMergeDelay = (!e2eOnDemand && e2eTestNames == null
+    && (e2eTestFiles == null || e2eTestFiles.contains('distribution'))) ? 30 : 0
 // Stages fixtures/** (PackMerger config.yml + fixture packs, bStats opt-out) into
 // plugins/ before every server start. The self-host port in the staged config.yml
-// follows httpPort, and the specs read it from e2e-ports.json.
-def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay, int servicePort ->
+// follows httpPort, and the specs read it from e2e-ports.json. editConfig, when given, changes
+// the staged config.yml further (the proxy environments).
+def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay, int servicePort,
+                      Closure<String> editConfig = null ->
     fileTree(e2eFixtures).visit { details ->
         if (!details.directory) {
             if (details.relativePath.pathString == 'PackMerger/config.yml') {
-                files.file("plugins/PackMerger/config.yml",
-                    details.file.getText('UTF-8')
-                        .replace('port: 28567', "port: ${httpPort}")
-                        .replace('merge-delay-seconds: 30', "merge-delay-seconds: ${mergeDelay}"))
+                def text = details.file.getText('UTF-8')
+                    .replace('port: 28567', "port: ${httpPort}")
+                    .replace('merge-delay-seconds: 30', "merge-delay-seconds: ${mergeDelay}")
+                files.file("plugins/PackMerger/config.yml", editConfig == null ? text : editConfig(text))
             } else {
                 files.file("plugins/${details.relativePath.pathString}", details.file)
             }
@@ -308,22 +343,9 @@ def stageE2eFiles = { files, int serverPort, int httpPort, int mergeDelay, int s
     files.file('plugins/PackMerger/e2e-ports.json',
         groovy.json.JsonOutput.toJson([httpPort: httpPort, serverPort: serverPort, servicePort: servicePort]))
 }
-// Smoke environments, run on demand and not part of the plugwrightTest matrix; each runs
-// only smoke.spec.ts:
-//   ./gradlew :packmerger-plugin:plugwrightTestPaper1214   Paper 1.21.4, the oldest supported line
-//       (-Pe2ePaperVersion=1.21.11 runs the same environment on another Paper release)
-//   ./gradlew :packmerger-plugin:plugwrightTestFolia       Folia 26.3 (-Pe2eFoliaVersion=1.21.4 for another)
-//   ./gradlew :packmerger-plugin:plugwrightTestSpigot      Spigot 26.3 (built with BuildTools on
-//       first use, ~3 min, cached under generated/spigot-buildtools; or -PspigotJar=<server jar>;
-//       -Pe2eSpigotVersion=1.21.11 for another release, which BuildTools must be able to build
-//       with the running JDK)
-def smokePort = (findProperty('e2eSmokePort') ?: '25570') as int
-def smokeRconPort = (findProperty('e2eSmokeRconPort') ?: '25580') as int
-def smokeHttpPort = (findProperty('e2eSmokeHttpPort') ?: '28570') as int
 def foliaPort = (findProperty('e2eFoliaPort') ?: '25575') as int
 def foliaRconPort = (findProperty('e2eFoliaRconPort') ?: '25585') as int
 def foliaHttpPort = (findProperty('e2eFoliaHttpPort') ?: '28575') as int
-def paperSmokeVersion = (findProperty('e2ePaperVersion') ?: '1.21.4').toString()
 def foliaVersion = (findProperty('e2eFoliaVersion') ?: '26.3').toString()
 def spigotPort = (findProperty('e2eSpigotPort') ?: '25586') as int
 def spigotRconPort = (findProperty('e2eSpigotRconPort') ?: '25596') as int
@@ -331,10 +353,9 @@ def spigotHttpPort = (findProperty('e2eSpigotHttpPort') ?: '28586') as int
 def spigotVersion = (findProperty('e2eSpigotVersion') ?: '26.3').toString()
 plugwright {
     testsDir.set(file('src/test/e2e'))
-    // The test kit (plugwright 3.2.0-pcx.1). A line at ERROR (or SEVERE), or a stack trace, that
-    // names PackMerger (its plugin name, or a frame in its package) fails the test that was
-    // running, naming its step; other plugins' and the server's own errors do not count. A test
-    // that provokes one on purpose allows exactly that line ({ allowErrors: [...] }).
+    // A line at ERROR (or SEVERE) or a stack trace that names PackMerger (its plugin name, or a
+    // frame in its package) fails the running test, naming its step. Other plugins' and the
+    // server's own errors do not count.
     errorWatcher {
         packages.add('sh.pcx.packmerger')
         plugins.add('PackMerger')
@@ -350,30 +371,15 @@ plugwright {
             spec.rconPort.set(e2eRconPort)
             spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(e2eServicePort)])
             spec.writeFiles { files -> stageE2eFiles(files, e2ePort, e2eHttpPort, e2eMergeDelay, e2eServicePort) }
-            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
-            // room for the load run's bots.
             spec.installKitHelper.set(true)
-            spec.maxPlayers.set(40)
-        }
-        envs.create('paper1214', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
-            spec.minecraftVersion.set(paperSmokeVersion)
-            spec.includeInMatrix.set(false)
-            spec.acceptEula.set(true)
-            spec.port.set(smokePort)
-            spec.rconPort.set(smokeRconPort)
-            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
-            spec.writeFiles { files -> stageE2eFiles(files, smokePort, smokeHttpPort, 0, 1) }
-            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
-            // room for the load run's bots.
-            spec.installKitHelper.set(true)
+            // Room for the load run's bots (e2eLoad).
             spec.maxPlayers.set(40)
         }
         // plugwright only downloads Paper: stageFoliaServer puts a Folia jar (and the
         // version marker plugwright checks) into the run directory first, so the
-        // provisioner keeps it instead of downloading Paper.
+        // provisioner keeps it instead of downloading Paper. The platform still says what it
+        // is: server.platform in the specs reads it.
         envs.create('folia', me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
-            // Staged by this build, but the platform still says what it is: server.platform in
-            // the specs reads it.
             spec.platform.set('folia')
             spec.minecraftVersion.set(foliaVersion)
             spec.includeInMatrix.set(false)
@@ -383,8 +389,6 @@ plugwright {
             spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.folia', 'cache', 'libraries'])
             spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, 0, 1) }
-            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
-            // room for the load run's bots.
             spec.installKitHelper.set(true)
             spec.maxPlayers.set(40)
         }
@@ -400,8 +404,6 @@ plugwright {
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.spigot', 'cache', 'libraries',
                                            'bundler'])
             spec.writeFiles { files -> stageE2eFiles(files, spigotPort, spigotHttpPort, 0, 1) }
-            // PlugwrightKit, the kit's helper plugin (tick-time samples, parking load bots), and
-            // room for the load run's bots.
             spec.installKitHelper.set(true)
             spec.maxPlayers.set(40)
         }
@@ -469,8 +471,116 @@ def stageSpigotServer = tasks.register('stageSpigotServer') {
     }
 }
 tasks.matching { it.name == 'plugwrightProvisionSpigot' }.configureEach { dependsOn stageSpigotServer }
-tasks.matching { it.name in ['plugwrightTestPaper1214', 'plugwrightTestFolia', 'plugwrightTestSpigot'] }.configureEach {
+tasks.matching { it.name in ['plugwrightTestFolia', 'plugwrightTestSpigot'] }.configureEach {
     testFiles.set('smoke')
+}
+
+// ------------------------------------------------------------------ version matrix
+//
+// ./gradlew :packmerger-plugin:e2eMatrix runs smoke.spec.ts on every supported server, from the
+// oldest supported version (1.21.4) to 26.3, one at a time on ports e2eBlock+3 (game), +14
+// (RCON) and HTTP 28593, and writes build/reports/plugwright/matrix-versions.md: platform,
+// version, build, Java and result. Paper and Folia are pinned by build and SHA-256 and
+// downloaded by plugwright. 1.21.x runs on Java 21: pass -Pe2eJava21Home=<JDK 21>, or the
+// 1.21.x targets are left out. 26.x runs on the JVM that runs Gradle, or -Pe2eJava25Home.
+// Spigot comes only as a given jar (BuildTools builds it): -Pspigot1214Jar, -Pspigot12111Jar,
+// -Pspigot2612Jar, -Pspigot262Jar, -PspigotJar (26.3), each with an optional ...Sha256; a Spigot
+// row without its jar is left out. BuildTools output is not byte-for-byte reproducible, so
+// spigotBuiltSha256 pins the jars these rows were run with (sha256sum <jar>); a row then runs only
+// with that jar (a mismatch stops it and names both hashes), and the summary's Build cell shows
+// the hash. A jar built elsewhere is given with -P<row>Sha256.
+// -Pplugwright.env=<row>,<row> runs some rows only (e.g. paper-1_21_4).
+def e2eBlock = (findProperty('e2eBlock') ?: '25590') as int
+def e2eHttpBlock = e2eBlock + 3000
+def java21Home = findProperty('e2eJava21Home')?.toString()
+def java25Home = findProperty('e2eJava25Home')?.toString() ?: System.getProperty('java.home')
+// Minecraft version -> SHA-256 of the Spigot jar the matrix ran with (BuildTools build 201).
+def spigotBuiltSha256 = [
+    '1.21.4': '0c28e9c54e4cea11d2ae49afa951b4855652aecd87c13d683465e5f16eebb767',
+    '1.21.11': '6481503fca2838776b3da5a3f1c030e1328abc2fd77d9ea1bb4814889b540dcd',
+    '26.1.2': '95f871fd6d055ba10b5a058768ddad43b0be0286480c8eba435c835c95d5f19c',
+    '26.2': '675c766c5e4d13184a10316fbc89224de975b0c83d404a01462618a0742d406a',
+    '26.3': 'f3ed3791e11b1a2501249df5dd1bb4563cbaab865d15e96f30dfbc83f387aa66',
+]
+def givenSha = { String name, String version ->
+    findProperty(name)?.toString()?.trim()?.toLowerCase(Locale.ROOT) ?: spigotBuiltSha256[version]
+}
+def paperBuild = 273
+def paperSha256 = '2279e4e07120679c8847eee24565b37494b8189b7fd9f33767a3757f2f041364'
+def foliaBuild = 30
+def foliaSha256 = 'a49e498c4973edbd1aaac2ca72da72e06ad8d423842f6a9595fab60e33f07cab'
+def matrixTargets = [
+    // [platform, version, build or given jar, SHA-256]
+    ['paper', '1.21.4', 232, '5ee4f542f628a14c644410b08c94ea42e772ef4d29fe92973636b6813d4eaffc'],
+    ['paper', '1.21.11', 132, '5ffef465eeeb5f2a3c23a24419d97c51afd7dbb4923ff42df9a3f58bba1ccfba'],
+    ['paper', '26.1.2', 74, '1d70b1dab9cf4a6de615209a536f3a45a2186240253c428213ce2188ab95e5f7'],
+    ['paper', '26.2', 135, 'ef3dbc68b013deafdbbee3bebf1ba351671ebcda94a8f136809b7532d5ba2fe1'],
+    ['paper', '26.3', paperBuild, paperSha256],
+    ['folia', '1.21.4', 6, 'dcf2333211c1468c8eddc482bc8549600818cc661a709124a79c752f8fa2ac3a'],
+    ['folia', '1.21.11', 14, 'f52c408490a0225611e67907a3ca19f7e6da2c6bc899e715d5f46844e7103c39'],
+    ['folia', '26.1.2', 8, '607afd1c3320008e1ffd2eaee6780ace4419d5f8c527b75e79f259be79ebf57b'],
+    ['folia', '26.2', 7, '128a634192261cd38bb4a5dc54075018a0f896fd6c6f529e37dca6e99e32b3b3'],
+    ['folia', '26.3', foliaBuild, foliaSha256],
+    ['spigot', '1.21.4', findProperty('spigot1214Jar'), givenSha('spigot1214Sha256', '1.21.4')],
+    ['spigot', '1.21.11', findProperty('spigot12111Jar'), givenSha('spigot12111Sha256', '1.21.11')],
+    ['spigot', '26.1.2', findProperty('spigot2612Jar'), givenSha('spigot2612Sha256', '26.1.2')],
+    ['spigot', '26.2', findProperty('spigot262Jar'), givenSha('spigot262Sha256', '26.2')],
+    ['spigot', '26.3', findProperty('spigotJar'), givenSha('spigotJarSha256', '26.3')],
+]
+def matrixNames = []
+def leftOut = []
+plugwright.environments { envs ->
+    matrixTargets.each { target ->
+        def (platformName, version, buildOrJar, sha) = target
+        if (platformName == 'spigot' && buildOrJar == null) {
+            return
+        }
+        def home = version.startsWith('1.') ? java21Home : java25Home
+        if (home == null) {
+            leftOut << "${platformName} ${version}"
+            return
+        }
+        def envName = "${platformName}-${version.replace('.', '_')}"
+        matrixNames << envName
+        envs.create(envName, me.drownek.plugwright.local.LocalMode.INSTANCE) { spec ->
+            spec.includeInMatrix.set(false)
+            spec.platform.set(platformName)
+            spec.minecraftVersion.set(version)
+            if (platformName == 'spigot') {
+                spec.serverJar.set(new File(buildOrJar.toString()))
+            } else {
+                spec.serverBuild.set(buildOrJar as int)
+            }
+            if (sha != null) {
+                spec.serverSha256.set(sha.toString())
+            }
+            spec.javaHome.set(new File(home))
+            spec.acceptEula.set(true)
+            spec.port.set(e2eBlock + 3)
+            spec.rconPort.set(e2eBlock + 14)
+            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            spec.writeFiles { files -> stageE2eFiles(files, e2eBlock + 3, e2eHttpBlock + 3, 0, 1) }
+            spec.installKitHelper.set(true)
+            spec.startTimeoutSeconds.set(300)
+        }
+    }
+}
+plugwright.matrices { m ->
+    m.register('versions') { matrix ->
+        matrix.environments.addAll(matrixNames)
+        matrix.testFiles.set('smoke')
+    }
+}
+tasks.register('e2eMatrix') {
+    group = 'verification'
+    description = 'The smoke suite on every supported Paper, Folia and Spigot version'
+    dependsOn 'plugwrightMatrixVersions'
+    def missing = leftOut
+    doFirst {
+        if (!missing.isEmpty()) {
+            logger.warn("e2eMatrix: left out ${missing.join(', ')}: pass -Pe2eJava21Home=<JDK 21> to run 1.21.x")
+        }
+    }
 }
 
 // The shaded jar holds PackMerger's own classes (the plugin, the Bedrock converter, the shared

@@ -1,34 +1,38 @@
 import { expect, test } from '@plugwright/runner';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 
-// Smoke tests for the platforms outside the main 26.3 suite, each run on its own:
-//   ./gradlew :packmerger-plugin:plugwrightTestPaper1214   (Paper 1.21.4, oldest supported line)
-//   ./gradlew :packmerger-plugin:plugwrightTestFolia       (Folia 26.3)
-//   ./gradlew :packmerger-plugin:plugwrightTestSpigot      (Spigot 26.3)
-// See packmerger-plugin/build.gradle. In the 'local' environment these tests are skipped.
+// Smoke tests, run on every server PackMerger supports:
+//   ./gradlew :packmerger-plugin:plugwrightTest          (Paper 26.3, with the full suite)
+//   ./gradlew :packmerger-plugin:plugwrightTestFolia     (Folia 26.3)
+//   ./gradlew :packmerger-plugin:plugwrightTestSpigot    (Spigot 26.3)
+//   ./gradlew :packmerger-plugin:e2eMatrix               (Paper, Folia and Spigot 1.21.4 to 26.3)
+// See packmerger-plugin/build.gradle. Whatever depends on the server reads server.platform and
+// server.minecraftVersion (from the environment's config), never the environment's name.
 // This file must not import support/pack.ts: that reads the 'local' run directory.
 
-const only = { environments: ['paper1214', 'folia', 'spigot'] };
+/** What PackMerger calls each platform (Platform.name()). */
+const PLATFORMS: Record<string, string> = { paper: 'Paper', folia: 'Folia', spigot: 'Spigot' };
 
-/**
- * PackMerger's data folder and self-host port for the environment this run is against. The
- * runner does not tell a spec its environment's name, so find the run directory whose
- * staged e2e-ports.json has the server port the bots connect to.
- */
+/** PackMerger's data folder and self-host port, from the environment's own run directory. */
 function staged(server: any): { pluginDir: string; httpPort: number } {
-  const serverPort: number = server.session.env.connection().port;
-  const generated = fileURLToPath(new URL('../../generated/', import.meta.url));
-  for (const env of readdirSync(generated)) {
-    const pluginDir = `${generated}${env}/run/plugins/PackMerger/`;
-    const file = `${pluginDir}e2e-ports.json`;
-    if (!existsSync(file)) continue;
-    const ports: { httpPort: number; serverPort: number } = JSON.parse(readFileSync(file, 'utf8'));
-    if (ports.serverPort === serverPort) return { pluginDir, httpPort: ports.httpPort };
-  }
-  throw new Error(`no staged e2e-ports.json for server port ${serverPort}`);
+  const env: string | undefined = server.session.info?.name;
+  if (!env) throw new Error('the runner did not say which environment this is');
+  const pluginDir = fileURLToPath(new URL(`../../generated/${env}/run/plugins/PackMerger/`, import.meta.url));
+  const file = `${pluginDir}e2e-ports.json`;
+  if (!existsSync(file)) throw new Error(`no staged ${file}`);
+  const ports: { httpPort: number } = JSON.parse(readFileSync(file, 'utf8'));
+  return { pluginDir, httpPort: ports.httpPort };
+}
+
+/** Whether the server has Paper's configuration-phase API (Paper and Folia 1.21.7 and newer). */
+function hasConfigurationPhase(platform: string, version: string): boolean {
+  if (platform === 'spigot') return false;
+  const [major, minor, patch] = version.split('.').map((part) => Number(part));
+  if (major !== 1) return true;
+  return minor > 21 || (minor === 21 && (patch ?? 0) >= 7);
 }
 
 function packUrl(server: any): string {
@@ -55,7 +59,7 @@ function nextOffer(bot: any, timeoutMs = 15_000): Promise<{ uuid: string; url: s
   });
 }
 
-test('smoke: plugin enables and publishes the first merge without errors', only, async ({ server }) => {
+test('smoke: plugin enables and publishes the first merge without errors', async ({ server }) => {
   const all = { since: 0, timeout: 60_000 };
   await expect(server).toHaveReceivedMessage('PackMerger enabled!', all);
   await expect(server).toHaveReceivedMessage(`Pack uploaded successfully: ${packUrl(server)}`, all);
@@ -66,7 +70,7 @@ test('smoke: plugin enables and publishes the first merge without errors', only,
   expect(startup.filter((line) => /\[PackMerger\]/.test(line) && /\b(ERROR|SEVERE)\b/.test(line))).toEqual([]);
 });
 
-test('smoke: a joining player is offered the served pack and its status is tracked', only, async ({ player, server }) => {
+test('smoke: a joining player is offered the served pack and its status is tracked', async ({ player, server }) => {
   const offer = await nextOffer(player.bot);
   expect(offer.url).toBe(packUrl(server));
   const res = await fetch(packUrl(server));
@@ -78,7 +82,7 @@ test('smoke: a joining player is offered the served pack and its status is track
   await expect(server).toHaveReceivedMessage(`${player.username} successfully loaded the resource pack`);
 });
 
-test('smoke: /pm status answers on the console', only, async ({ server }) => {
+test('smoke: /pm status answers on the console', async ({ server }) => {
   const reply = (await server.execute('pm status')).replace(/§[0-9a-fk-orx]/gi, '');
   expect(reply).toContain('PackMerger Status');
   expect(reply).toContain(`Pack URL: ${packUrl(server)}`);
@@ -105,14 +109,21 @@ async function withConfig(server: any, cleanup: (fn: () => Promise<void>) => voi
   await reload();
 }
 
-test('smoke: configuration-phase delivery offers the pack before join where the server has the API', only,
+test('smoke: configuration-phase delivery offers the pack before join where the server has the API',
   async ({ player, server, cleanup }) => {
     await withConfig(server, cleanup, (original) => original.replace(/^distribution:\n  enabled: true\n/m,
       'distribution:\n  enabled: true\n  configuration-phase:\n    enabled: true\n    timeout-seconds: 10\n'));
 
     const status = (await server.execute('pm status')).replace(/§[0-9a-fk-orx]/gi, '');
-    if (status.includes('Delivery: at join (configuration phase unavailable on')) {
-      // Spigot, and Paper/Folia before 1.21.7: the join-time send stays in charge.
+    const platform = server.platform;
+    const version = server.minecraftVersion;
+    if (!platform || !(platform in PLATFORMS) || !version) {
+      throw new Error(`no platform or version known for this environment: ${platform} ${version}`);
+    }
+    if (!hasConfigurationPhase(platform, version)) {
+      // Spigot, and Paper/Folia before 1.21.7: the join-time send stays in charge, and the notice
+      // names the platform PackMerger detected, which must be the one the server runs.
+      expect(status).toContain(`Delivery: at join (configuration phase unavailable on ${PLATFORMS[platform]} ${version})`);
       return;
     }
     expect(status).toContain('Delivery: configuration phase, join-time fallback');
@@ -146,7 +157,7 @@ test('smoke: configuration-phase delivery offers the pack before join where the 
     expect(offers.length).toBe(1);
   });
 
-test('smoke: /pm apply @a sends the pack again to online players', only, async ({ player, server }) => {
+test('smoke: /pm apply @a sends the pack again to online players', async ({ player, server }) => {
   const join = await nextOffer(player.bot);
   player.bot._client.write('resource_pack_receive', { uuid: join.uuid, result: 3 });
   player.bot._client.write('resource_pack_receive', { uuid: join.uuid, result: 0 });
@@ -157,7 +168,7 @@ test('smoke: /pm apply @a sends the pack again to online players', only, async (
   expect(offer.hash).toBe(join.hash);
 });
 
-test('smoke: /pm tab-completes subcommands and player names for an operator', only, async ({ player }) => {
+test('smoke: /pm tab-completes subcommands and player names for an operator', async ({ player }) => {
   await player.makeOp();
   const names = (matches: any[]) => matches.map((m) => (typeof m === 'string' ? m : m.match));
   const subcommands = names(await player.bot.tabComplete('/pm '));
@@ -166,7 +177,7 @@ test('smoke: /pm tab-completes subcommands and player names for an operator', on
   expect(names(await player.bot.tabComplete('/pm apply '))).toContain(player.username);
 });
 
-test('smoke: a required pack carries the prompt and declining it kicks with enforce-required', only,
+test('smoke: a required pack carries the prompt and declining it kicks with enforce-required',
   async ({ server, createPlayer, cleanup }) => {
     await withConfig(server, cleanup, (original) => original
       .replace('  required: false', '  required: true')
