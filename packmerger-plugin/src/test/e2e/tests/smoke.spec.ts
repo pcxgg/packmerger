@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 //   ./gradlew :packmerger-plugin:e2eMatrix               (Paper, Folia and Spigot 1.21.4 to 26.3)
 // See packmerger-plugin/build.gradle. Whatever depends on the server reads server.platform and
 // server.minecraftVersion (from the environment's config), never the environment's name.
-// This file must not import support/pack.ts: that reads the 'local' run directory.
+// It reads its environment's staged ports itself (staged(), below).
 
 /** What PackMerger calls each platform (Platform.name()). */
 const PLATFORMS: Record<string, string> = { paper: 'Paper', folia: 'Folia', spigot: 'Spigot' };

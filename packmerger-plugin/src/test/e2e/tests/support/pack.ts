@@ -1,11 +1,19 @@
+import { loadRunnerConfig } from '@plugwright/runner';
 import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { crc32, inflateRawSync } from 'node:zlib';
 
-/** Port the self-host provider listens on (see fixtures/PackMerger/config.yml). */
-/** The Paper server's run directory (this file compiles to dist/tests/support/pack.js). */
-export const RUN_DIR = fileURLToPath(new URL('../../../generated/local/run/', import.meta.url));
+/**
+ * The run directory of the server this run drives: the environment's serverDir from the runner's
+ * config (local, folia, spigot), or the Paper server's for anything without one (this file
+ * compiles to dist/tests/support/pack.js).
+ */
+export const RUN_DIR = ((): string => {
+  const dir = (loadRunnerConfig().environment.config as { serverDir?: unknown }).serverDir;
+  if (typeof dir === 'string' && dir.length > 0) return dir.endsWith('/') ? dir : `${dir}/`;
+  return fileURLToPath(new URL('../../../generated/local/run/', import.meta.url));
+})();
 export const PLUGIN_DIR = `${RUN_DIR}plugins/PackMerger/`;
 
 /** Ports the Gradle build staged for this run (see packmerger-plugin/build.gradle). */

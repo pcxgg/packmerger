@@ -287,9 +287,9 @@ apply plugin: 'io.github.drownek.plugwright'
 // repository (../plugwright, the pcxgg fork; see src/test/e2e/package.json). Reports go to
 // build/reports/plugwright/ (each run keeps its own copy under runs/).
 //   ./gradlew :packmerger-plugin:plugwrightTest        Paper 26.3: the full suite (latest build)
-//   ./gradlew :packmerger-plugin:plugwrightTestFolia   Folia 26.3: smoke.spec.ts
+//   ./gradlew :packmerger-plugin:plugwrightTestFolia   Folia 26.3: the full suite
 //       (-Pe2eFoliaVersion=1.21.4 for another release)
-//   ./gradlew :packmerger-plugin:plugwrightTestSpigot  Spigot 26.3: smoke.spec.ts (built with
+//   ./gradlew :packmerger-plugin:plugwrightTestSpigot  Spigot 26.3: the full suite (built with
 //       BuildTools on first use, ~3 min, cached under generated/spigot-buildtools; or
 //       -PspigotJar=<server jar>; -Pe2eSpigotVersion=1.21.11 for another release, which
 //       BuildTools must be able to build with the running JDK)
@@ -311,26 +311,28 @@ apply plugin: 'io.github.drownek.plugwright'
 // 25570-25589; RCON is the game port + 10), and its self-host HTTP ports in the block 3000 higher
 // (28570-28589). -Pe2eBlock=<base> moves all of them, so several checkouts can run at once:
 //   +0 / +10   local (Paper 26.3)          HTTP +3000, PCX service stand-in +3010
-//   +1 / +11   folia                       HTTP +3001
-//   +2 / +12   spigot                      HTTP +3002
+//   +1 / +11   folia                       HTTP +3001, PCX service stand-in +3011
+//   +2 / +12   spigot                      HTTP +3002, PCX service stand-in +3012
 //   +3 / +13   the version matrix          HTTP +3003
 //   +4         a Velocity proxy; lobby +5 / +15 (HTTP +3005), survival +6 / +16 (HTTP +3006)
 //   +7         BungeeCord; lobby +8 / +18 (HTTP +3008), survival +9 / +19 (HTTP +3009)
 // (+14 and +17, the template's proxy databases, stay free: the proxy environments need none.)
 // One server can still be moved on its own:
 //   -Pe2ePort= -Pe2eRconPort= -Pe2eHttpPort= -Pe2eServicePort=
-//   -Pe2eFoliaPort= -Pe2eFoliaRconPort= -Pe2eFoliaHttpPort=
-//   -Pe2eSpigotPort= -Pe2eSpigotRconPort= -Pe2eSpigotHttpPort=
+//   -Pe2eFoliaPort= -Pe2eFoliaRconPort= -Pe2eFoliaHttpPort= -Pe2eFoliaServicePort=
+//   -Pe2eSpigotPort= -Pe2eSpigotRconPort= -Pe2eSpigotHttpPort= -Pe2eSpigotServicePort=
 def e2eBlock = (findProperty('e2eBlock') ?: '25570') as int
 def e2eHttpBlock = e2eBlock + 3000
 def portOf = { String name, int fallback -> (findProperty(name) ?: fallback) as int }
 def e2ePort = portOf('e2ePort', e2eBlock)
 def e2eRconPort = portOf('e2eRconPort', e2eBlock + 10)
 def e2eHttpPort = portOf('e2eHttpPort', e2eHttpBlock)
-// The PCX service client of the e2e servers never reaches api.pcx.sh: the 'local' server asks
-// 127.0.0.1:<e2eServicePort>, where service.spec.ts runs a stand-in while it needs one and nothing
-// listens otherwise; the other servers ask port 1, where nothing ever listens.
+// The PCX service client of the e2e servers never reaches api.pcx.sh: the Paper, Folia and Spigot
+// servers ask 127.0.0.1:<their service port>, where service.spec.ts runs a stand-in while it needs
+// one and nothing listens otherwise; the other servers ask port 1, where nothing ever listens.
 def e2eServicePort = portOf('e2eServicePort', e2eHttpBlock + 10)
+def foliaServicePort = portOf('e2eFoliaServicePort', e2eHttpBlock + 11)
+def spigotServicePort = portOf('e2eSpigotServicePort', e2eHttpBlock + 12)
 def serviceJvmArg = { int port -> "-Dpackmerger.service.url=http://127.0.0.1:${port}".toString() }
 def e2eFixtures = file('src/test/e2e/fixtures')
 // distribution.spec's first test joins a bot before the startup merge, which the fixture
@@ -418,9 +420,9 @@ plugwright {
             spec.acceptEula.set(true)
             spec.port.set(foliaPort)
             spec.rconPort.set(foliaRconPort)
-            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(foliaServicePort)])
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.folia', 'cache', 'libraries'])
-            spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, 0, 1) }
+            spec.writeFiles { files -> stageE2eFiles(files, foliaPort, foliaHttpPort, e2eMergeDelay, foliaServicePort) }
             spec.installKitHelper.set(true)
             spec.maxPlayers.set(40)
         }
@@ -432,10 +434,10 @@ plugwright {
             spec.acceptEula.set(true)
             spec.port.set(spigotPort)
             spec.rconPort.set(spigotRconPort)
-            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(1)])
+            spec.jvmArgs.set(['-Xmx2G', serviceJvmArg(spigotServicePort)])
             spec.cleanExcludePatterns.set(['server.jar', '.minecraft-version', '.spigot', 'cache', 'libraries',
                                            'bundler'])
-            spec.writeFiles { files -> stageE2eFiles(files, spigotPort, spigotHttpPort, 0, 1) }
+            spec.writeFiles { files -> stageE2eFiles(files, spigotPort, spigotHttpPort, e2eMergeDelay, spigotServicePort) }
             spec.installKitHelper.set(true)
             spec.maxPlayers.set(40)
         }
@@ -503,9 +505,6 @@ def stageSpigotServer = tasks.register('stageSpigotServer') {
     }
 }
 tasks.matching { it.name == 'plugwrightProvisionSpigot' }.configureEach { dependsOn stageSpigotServer }
-tasks.matching { it.name in ['plugwrightTestFolia', 'plugwrightTestSpigot'] }.configureEach {
-    testFiles.set('smoke')
-}
 
 // ------------------------------------------------------------------ on-demand suites
 //
@@ -820,7 +819,8 @@ def verifyE2ePorts = tasks.register('verifyE2ePorts') {
     def block = (e2eBlock..(e2eBlock + 19))
     def ports = [:]
     plugwright.environments.all.each { entry -> ports.putAll(e2ePortsOf(entry.spec)) }
-    ports.putAll([local: e2eHttpPort, folia: foliaHttpPort, spigot: spigotHttpPort, service: e2eServicePort]
+    ports.putAll([local: e2eHttpPort, folia: foliaHttpPort, spigot: spigotHttpPort, service: e2eServicePort,
+                   'folia service': foliaServicePort, 'spigot service': spigotServicePort]
         .collectEntries { k, v -> ["${k} HTTP".toString(), v - 3000] })
     inputs.property('ports', ports.collectEntries { k, v -> [k.toString(), v] })
     inputs.property('block', "${e2eBlock}")
