@@ -90,9 +90,11 @@ jobs:
           if find ~/.m2/repository/org/mockbukkit -ipath '*drownek*' -o -ipath '*plugwright*' 2>/dev/null | grep -q .; then
             echo "::error::the MockBukkit cache would hold the test kit"; exit 1
           fi
+          # The kit's version; an older plugwright in ~/.gradle (3.1.0-pcx.1) is the public pcxgg/plugwright.
+          kit_version="$(sed -n 's/^plugwright *= *"\(.*\)"/\1/p' gradle/libs.versions.toml)"
           kit_paths="$(find ~/.gradle ~/.m2 \( -ipath '*drownek*' -o -iname '*plugwright*' \) -prune 2>/dev/null | sed "s|$HOME|~|")"
-          echo "test kit paths in ~/.gradle and ~/.m2 (not saved by any cache of this job):"
+          echo "plugwright paths in ~/.gradle and ~/.m2 (the private kit is $kit_version):"
           echo "${kit_paths:-none}"
-          if [ "$GRADLE_SAVES" = true ] && echo "$kit_paths" | grep -q '\.gradle'; then
-            echo "::error::setup-gradle would save ~/.gradle with the test kit in it"; exit 1
+          if [ "$GRADLE_SAVES" = true ] && echo "$kit_paths" | grep '^~/\.gradle' | grep -qF "$kit_version"; then
+            echo "::error::setup-gradle would save ~/.gradle with the test kit ($kit_version) in it"; exit 1
           fi
