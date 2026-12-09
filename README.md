@@ -161,14 +161,16 @@ version matrix 25573, Velocity 25574 with backends 25575 and 25576, BungeeCord 2
 25579; the PCX service stand-in is 28580. `-Pe2eBlock=<base>` moves all of them (so several checkouts can run
 at once), and `-Pe2ePort`, `-Pe2eRconPort`, `-Pe2eHttpPort`, `-Pe2eFoliaPort`, ... move one server.
 
-CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suites.
-Even so, every Gradle invocation resolves the plugwright Gradle plugin, so each job first runs
-`.github/actions/bootstrap-forks`: it clones `pcxgg/plugwright` at a pinned commit, publishes the
-Gradle plugin to Maven local (JDK 17 toolchain), does the same for `pcxgg/MockBukkit` (the
-`mockbukkit-ref` the workflows pass) and caches the result per commit. Its `plugwright-ref` must name a
-`pcx/26.3` commit whose version is the one `gradle/libs.versions.toml` asks for (3.2.0-pcx.1); until it is
-bumped to one, CI cannot resolve the Gradle plugin. To run the e2e suites in CI, a job would additionally have
-to build the fork's runner next to the checkout as above.
+CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suites. The build
+applies the plugwright test kit's Gradle plugin, which lives in the private `pcxgg/plugwright-kit`, so each job
+first runs `.github/actions/bootstrap-forks`: with the organisation's read-only deploy key
+(`PLUGWRIGHT_KIT_KEY`) it clones the kit at a pinned commit over SSH (host key pinned, key file removed at the
+end), publishes the Gradle plugin to Maven local (JDK 17 toolchain), and builds `pcxgg/MockBukkit` at the
+`mockbukkit-ref` the workflows pass (cached per commit; the private kit is never cached). Its `plugwright-ref`
+must name a kit commit whose version is the one `gradle/libs.versions.toml` asks for (3.2.0-pcx.1). Where the
+key is not available (pull requests from forks, Dependabot) the kit is skipped with a notice and the build runs
+with `-Pe2eKit=false`, which leaves the e2e tasks out and still runs every unit test and builds the jars; the
+same switch works locally without the kit.
 
 ## Releasing
 

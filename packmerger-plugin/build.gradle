@@ -1,7 +1,6 @@
 plugins {
     id 'java'
     alias(libs.plugins.shadow)
-    alias(libs.plugins.plugwright)
     // The shared unit-test kit (src/testFixtures): contracts and helpers the tests extend. Test-only.
     id 'java-test-fixtures'
 }
@@ -266,6 +265,20 @@ tasks.withType(JavaCompile).configureEach {
     // the test kit run on the Paper 26.3 API and MockBukkit, which are Java 25 bytecode.
     options.release = name in ['compileTestJava', 'compileTestFixturesJava'] ? 25 : 21
 }
+
+// The shaded jar holds PackMerger's own classes (the plugin, the Bedrock converter, the shared
+// proxy contract) and bStats, relocated. Adventure is not shaded (Paper's own; on Spigot the
+// loader adds the bundled jars from META-INF/packmerger/spigot-libs/ at runtime), so the
+// net.kyori references are the real package on purpose.
+rootProject.verifyShadedJar(project, [relocated: ['org/bstats']])
+
+// Everything below needs the plugwright test kit (see the root build.gradle). Without it
+// (-Pe2eKit=false) the module still compiles, tests and packages; only the e2e tasks are missing.
+if (!rootProject.ext.e2eKit) {
+    logger.lifecycle('packmerger-plugin: the plugwright test kit is left out (-Pe2eKit=false): no e2e tasks')
+    return
+}
+apply plugin: 'io.github.drownek.plugwright'
 
 // ------------------------------------------------------------------ end-to-end tests
 //
@@ -789,13 +802,13 @@ tasks.register('plugwrightTestProxy') {
 // same time collide with it. Part of check, so a port added outside the block fails the build.
 def e2ePortsOf = { spec ->
     def ports = [:]
-    if (spec instanceof me.drownek.plugwright.local.ProxyEnvironmentSpec) {
+    if (spec.hasProperty('backends')) {
         ports["${spec.name} proxy"] = spec.port.get()
         spec.backends.each { b ->
             ports["${spec.name} ${b.name}"] = b.port.get()
             ports["${spec.name} ${b.name} RCON"] = b.rconPort.get()
         }
-    } else if (spec instanceof me.drownek.plugwright.local.LocalEnvironmentSpec) {
+    } else if (spec.hasProperty('rconPort')) {
         ports["${spec.name}"] = spec.port.get()
         ports["${spec.name} RCON"] = spec.rconPort.get()
     }
@@ -823,9 +836,3 @@ def verifyE2ePorts = tasks.register('verifyE2ePorts') {
     }
 }
 tasks.named('check') { dependsOn verifyE2ePorts }
-
-// The shaded jar holds PackMerger's own classes (the plugin, the Bedrock converter, the shared
-// proxy contract) and bStats, relocated. Adventure is not shaded (Paper's own; on Spigot the
-// loader adds the bundled jars from META-INF/packmerger/spigot-libs/ at runtime), so the
-// net.kyori references are the real package on purpose.
-rootProject.verifyShadedJar(project, [relocated: ['org/bstats']])

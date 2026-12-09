@@ -25,16 +25,28 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
 
+      # Builds the private plugwright test kit (with its deploy key) and MockBukkit 26.3. Without
+      # the key the kit is skipped with a notice and the build below runs with -Pe2eKit=false:
+      # the same unit tests and jars, only the e2e tasks are left out.
       - name: Bootstrap pcxgg forks
+        id: forks
         uses: ./.github/actions/bootstrap-forks
         with:
+          plugwright-kit-key: ${{ secrets.PLUGWRIGHT_KIT_KEY }}
           # The plugin's unit-test kit runs PackMerger on MockBukkit 26.3.
           mockbukkit-ref: 6ee205b8c35a56d76496975217e2f227cf2be1dc
 
       # `build` runs the test suite before producing the shaded jar, so a
       # tagged release can't ship if tests are red.
       - name: Build shadow JAR
-        run: ./gradlew build
+        env:
+          E2E_KIT: ${{ steps.forks.outputs.kit }}
+        run: |
+          if [ "$E2E_KIT" = true ]; then
+            ./gradlew build
+          else
+            ./gradlew build -Pe2eKit=false
+          fi
 
       - name: Extract version from tag
         id: version
