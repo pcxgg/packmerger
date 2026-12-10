@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       without-test-kit:
-        description: Build as a run without the PLUGWRIGHT_KIT_KEY secret does (a pull request from a fork, Dependabot)
+        description: Build as a run without the PCX_REPO_TOKEN secret does (a pull request from a fork, Dependabot)
         type: boolean
         default: false
 
@@ -23,18 +23,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # No cache a fork's pull request can restore may hold the private test kit: see the script,
-      # and the setup-gradle step below.
+      # No cache a fork's pull request can restore may hold the private test kit, and no step of a
+      # job with the read token may print it: see the script, and the setup-gradle step below.
       - name: Check that no cache can hold the test kit
         run: python3 .github/scripts/check_caches.py --self-test
 
-      # Decided before setup-gradle: a job with the kit never saves the Gradle cache.
-      - name: Does this run have the test kit's key?
+      # Decided before setup-gradle: a job with the token never saves the Gradle cache.
+      - name: Does this run have the read token?
         id: kit
         env:
-          KIT_KEY: ${{ !inputs.without-test-kit && secrets.PLUGWRIGHT_KIT_KEY || '' }}
+          PCX_REPO_TOKEN: ${{ !inputs.without-test-kit && secrets.PCX_REPO_TOKEN || '' }}
         run: |
-          if [ -n "$KIT_KEY" ]; then echo "kit=true" >> "$GITHUB_OUTPUT"; else echo "kit=false" >> "$GITHUB_OUTPUT"; fi
+          if [ -n "$PCX_REPO_TOKEN" ]; then
+            echo "kit=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "kit=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=PCX test kit skipped::PCX_REPO_TOKEN is not available to this run (a pull request from a fork, Dependabot, or a without-test-kit dispatch). The build runs with -Pe2eKit=false from Maven Central and the Plugin Portal: unit tests and packaging run, the e2e tasks are left out."
+          fi
 
       - name: Set up Java 25
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -43,41 +48,67 @@ jobs:
           java-version: 25
 
       # Any run can restore a cache written on the default branch, a fork's pull request included,
-      # and a job with the kit leaves its plugin jar, instrumented, in ~/.gradle. So such a job
-      # restores the Gradle cache but never saves it; only a run without the kit on the default
-      # branch (a without-test-kit dispatch) writes one, with nothing of the kit in it.
+      # and a job with the token has the kit (the plugwright plugin, instrumented, and MockBukkit
+      # from repo.pcx.sh/private) in ~/.gradle. So such a job restores the Gradle cache but never
+      # saves it; only a run without the token on the default branch (a without-test-kit dispatch)
+      # writes one, with nothing of the kit in it.
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
         with:
           cache-read-only: ${{ steps.kit.outputs.kit == 'true' || github.ref_name != github.event.repository.default_branch }}
 
-      # Builds the private plugwright test kit (with its deploy key) and MockBukkit 26.3. Without
-      # the key (pull requests from forks, Dependabot) the kit is skipped with a notice, and the
-      # build below runs with -Pe2eKit=false: every unit test and the jars, no e2e tasks.
-      - name: Bootstrap pcxgg forks
-        id: forks
-        uses: ./.github/actions/bootstrap-forks
+      # Without the token the unit tests' MockBukkit 26.3 is built from the public pcxgg/MockBukkit.
+      - name: MockBukkit 26.3 without the read token
+        if: steps.kit.outputs.kit != 'true'
+        uses: ./.github/actions/mockbukkit
         with:
-          plugwright-kit-key: ${{ !inputs.without-test-kit && secrets.PLUGWRIGHT_KIT_KEY || '' }}
-          # The plugin's unit-test kit runs PackMerger on MockBukkit 26.3.
-          mockbukkit-ref: 6ee205b8c35a56d76496975217e2f227cf2be1dc
+          ref: 6ee205b8c35a56d76496975217e2f227cf2be1dc
 
-      # `build` runs the full JUnit suite (via check) and produces the shaded
-      # jar — the same artifact the release workflow ships. Until now nothing
-      # ran the tests in CI; this is the gate.
+      # `build` runs the full JUnit suite (via check) and produces the shaded jar, the same
+      # artifact the release workflow ships. With the token every dependency comes from
+      # repo.pcx.sh (the kit from /private, the rest from its Central and Plugin Portal caches);
+      # Gradle gets it as repository credentials only and runs without --info or --debug. Without
+      # it the build runs with -Pe2eKit=false from Maven Central and the Plugin Portal, once more
+      # after a 429.
       - name: Build and test
         env:
-          E2E_KIT: ${{ steps.forks.outputs.kit }}
+          KIT: ${{ steps.kit.outputs.kit }}
+          PCX_REPO_USER: github-actions
+          PCX_REPO_TOKEN: ${{ steps.kit.outputs.kit == 'true' && secrets.PCX_REPO_TOKEN || '' }}
         run: |
-          if [ "$E2E_KIT" = true ]; then
+          if [ "$KIT" = true ]; then
             ./gradlew build
           else
-            ./gradlew build -Pe2eKit=false
+            .github/scripts/retry_429.sh ./gradlew build -Pe2eKit=false
+          fi
+
+      # The e2e runner's tarball from repo.pcx.sh/private (checked against its pinned SHA-256),
+      # npm-installed with its dependencies (the pcxgg bot forks, public, fetched over HTTPS: the
+      # lockfile's git+ssh URLs are rewritten) and the specs compiled. No server is started.
+      # Nothing here is cached (node_modules, the npm cache).
+      - name: e2e runner from repo.pcx.sh
+        if: steps.kit.outputs.kit == 'true'
+        env:
+          PCX_REPO_USER: github-actions
+          PCX_REPO_TOKEN: ${{ secrets.PCX_REPO_TOKEN }}
+          GIT_CONFIG_COUNT: '1'
+          GIT_CONFIG_KEY_0: url.https://github.com/.insteadOf
+          GIT_CONFIG_VALUE_0: ssh://git@github.com/
+        run: |
+          ./gradlew :packmerger-plugin:plugwrightCompileTests
+          cd packmerger-plugin/src/test/e2e
+          test ! -L node_modules/@plugwright/runner
+          node -p "'@plugwright/runner ' + require('./node_modules/@plugwright/runner/package.json').version"
+          # package.json's overrides put the bots on the pcxgg minecraft-data (26.3) everywhere.
+          node -p "'minecraft-data ' + require('./node_modules/minecraft-data/package.json').version"
+          if find node_modules -mindepth 3 -path '*/node_modules/minecraft-data/package.json' | grep .; then
+            echo "::error::a second minecraft-data without 26.3 is installed"; exit 1
           fi
 
       # What this job's caches save, by path (never their content): setup-gradle saves nothing in a
-      # job with the kit, and the MockBukkit cache is org/mockbukkit only. A job that does save the
-      # Gradle cache must have nothing of the kit in ~/.gradle or ~/.m2.
+      # job with the token, and the MockBukkit cache is org/mockbukkit, built from public source in
+      # a job without it. A job that does save the Gradle cache must have nothing of the kit in
+      # ~/.gradle or ~/.m2.
       - name: What the caches save
         if: always()
         env:
@@ -90,11 +121,20 @@ jobs:
           if find ~/.m2/repository/org/mockbukkit -ipath '*drownek*' -o -ipath '*plugwright*' 2>/dev/null | grep -q .; then
             echo "::error::the MockBukkit cache would hold the test kit"; exit 1
           fi
-          # The kit's version; an older plugwright in ~/.gradle (3.1.0-pcx.1) is the public pcxgg/plugwright.
+          # The kit from repo.pcx.sh lands in ~/.gradle/caches (modules-2, and the instrumented
+          # jars); an older plugwright there (3.1.0-pcx.1) is the public pcxgg/plugwright.
           kit_version="$(sed -n 's/^plugwright *= *"\(.*\)"/\1/p' gradle/libs.versions.toml)"
           kit_paths="$(find ~/.gradle ~/.m2 \( -ipath '*drownek*' -o -iname '*plugwright*' \) -prune 2>/dev/null | sed "s|$HOME|~|")"
           echo "plugwright paths in ~/.gradle and ~/.m2 (the private kit is $kit_version):"
           echo "${kit_paths:-none}"
-          if [ "$GRADLE_SAVES" = true ] && echo "$kit_paths" | grep '^~/\.gradle' | grep -qF "$kit_version"; then
-            echo "::error::setup-gradle would save ~/.gradle with the test kit ($kit_version) in it"; exit 1
+          private_mockbukkit="$(find ~/.gradle -ipath '*org.mockbukkit.mockbukkit*' -prune 2>/dev/null | sed "s|$HOME|~|")"
+          echo "MockBukkit from repo.pcx.sh/private in ~/.gradle:"
+          echo "${private_mockbukkit:-none}"
+          if [ "$GRADLE_SAVES" = true ]; then
+            if echo "$kit_paths" | grep '^~/\.gradle' | grep -qF "$kit_version"; then
+              echo "::error::setup-gradle would save ~/.gradle with the test kit ($kit_version) in it"; exit 1
+            fi
+            if [ -n "$private_mockbukkit" ]; then
+              echo "::error::setup-gradle would save ~/.gradle with MockBukkit from repo.pcx.sh/private in it"; exit 1
+            fi
           fi

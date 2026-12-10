@@ -1,0 +1,39 @@
+name: MockBukkit 26.3 without the read token
+description: >-
+  For a run without the PCX_REPO_TOKEN secret only (pull requests from forks, Dependabot, a
+  without-test-kit dispatch): installs into ~/.m2 the MockBukkit for Minecraft 26.3 that the unit
+  tests run on (org.mockbukkit.mockbukkit:mockbukkit-v26.3:4.118.0-pcx.1), built from the public
+  pcxgg/MockBukkit over HTTPS at a pinned commit and cached per commit. With the token the build
+  takes the same artifact from repo.pcx.sh/private and this action is not used. Nothing of the
+  private test kit is involved. Run it after the job's setup-java step (JDK 25).
+
+inputs:
+  ref:
+    description: Commit of pcxgg/MockBukkit (branch minecraft/v26.3) to build
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Only org/mockbukkit, built from public source in a job without the token, is cached here
+    # (.github/scripts/check_caches.py).
+    - name: Restore MockBukkit
+      id: cache
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ~/.m2/repository/org/mockbukkit
+        key: pcx-forks-${{ runner.os }}-mockbukkit-${{ inputs.ref }}
+
+    - name: Publish MockBukkit 26.3 to mavenLocal
+      if: steps.cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        REF: ${{ inputs.ref }}
+      run: |
+        set -euo pipefail
+        dir="$RUNNER_TEMP/MockBukkit"
+        git clone --quiet --filter=blob:none https://github.com/pcxgg/MockBukkit "$dir"
+        git -C "$dir" checkout --quiet "$REF"
+        cd "$dir"
+        "$GITHUB_WORKSPACE/.github/scripts/retry_429.sh" ./gradlew --no-daemon --quiet publishToMavenLocal
+        ls ~/.m2/repository/org/mockbukkit/mockbukkit/mockbukkit-v26.3

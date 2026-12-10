@@ -37,6 +37,6 @@ updates:
   - package-ecosystem: github-actions
     directories:
       - "/"
-      - "/.github/actions/bootstrap-forks"
+      - "/.github/actions/mockbukkit"
     schedule:
       interval: weekly
