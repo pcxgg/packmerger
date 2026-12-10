@@ -4,7 +4,7 @@ All notable changes to PackMerger are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [1.4.0] - Unreleased
+## [1.4.0] - 2026-12-09
 
 ### Added
 - **Paper 1.21.4 and newer.** The plugin is compiled against the Paper 1.21.4 API for Java 21 (`api-version: 1.21.4`), so one jar runs on Paper and Folia 1.21.4 through 26.3.

@@ -1,0 +1,48 @@
+[B]PackMerger 1.4.0[/B] - Spigot support, Paper and Folia back to 1.21.4, the pack before the player joins, and new tools to check a pack before it goes live
+
+[B]Read this before updating from 1.3.0[/B]
+[LIST]
+[*][B]One jar for Paper, Folia and Spigot 1.21.4 to 26.3.[/B] Java 21 or newer (Java 25 for Minecraft 26.x servers).
+[*][B]Your config.yml is updated for you.[/B] On the first start it is brought to the current version, keeping every other line and comment, and the previous file is kept as [FONT=Courier New]config.v6-backup.yml[/FONT]. New options use their defaults, as the console says.
+[*][B]The update check moved to the PCX service.[/B] [FONT=Courier New]update-check[/FONT] becomes [FONT=Courier New]service[/FONT] and [FONT=Courier New]update-check.url[/FONT] is dropped; [FONT=Courier New]update-check.enabled: false[/FONT] carries over as [FONT=Courier New]service.enabled: false[/FONT]. Nothing about your server is sent.
+[*][B]Update the proxy plugins together with the backends.[/B] The proxy message format is now version 3, and a mismatch is logged naming the side to update. Get [FONT=Courier New]packmerger-velocity-1.4.0.jar[/FONT] and [FONT=Courier New]packmerger-bungee-1.4.0.jar[/FONT] from [URL='https://github.com/pcxgg/packmerger/releases/tag/v1.4.0']GitHub Releases[/URL].
+[*][B]Geyser:[/B] the Bedrock converter writes Geyser's custom item mappings format 2, which needs a Geyser build with custom item API v2.
+[*][B]Permissions:[/B] [FONT=Courier New]packmerger.admin[/FONT] now includes [FONT=Courier New]packmerger.notify[/FONT] and the new [FONT=Courier New]packmerger.service[/FONT] (update notices on join; negate it to opt out).
+[*][B]Messages:[/B] the replies of [FONT=Courier New]/pm fetch[/FONT], [FONT=Courier New]/pm profile[/FONT], [FONT=Courier New]/pm priority[/FONT] and [FONT=Courier New]/pm inspect export[/FONT] and the hosting alert now come from [FONT=Courier New]messages_en.yml[/FONT]. The English texts are the same.
+[*][B]Warnings and errors are now logged as WARN and ERROR[/B] instead of INFO, so log filters and monitoring will start to see them.
+[/LIST]
+
+[B]Added[/B]
+[LIST]
+[*][B]Spigot support[/B] - the same commands, tab completion and pack handling as on Paper, and other plugins' packs stay applied.
+[*][B]Configuration-phase delivery[/B] ([FONT=Courier New]distribution.configuration-phase[/FONT], off by default) - on Paper and Folia 1.21.7+ the pack is offered before the player joins; declining a required pack disconnects before the join. Elsewhere the pack is sent on join as before.
+[*][B]Proxy handshake[/B] ([FONT=Courier New]distribution.proxy-handshake[/FONT], off by default) - the backend skips its own send when the proxy delivers the same pack: one offer per session, none after a server switch. New [FONT=Courier New]/pmproxy status[/FONT] and [FONT=Courier New]/pmproxy reload[/FONT] on Velocity and BungeeCord.
+[*][B]Per-client-version variants[/B] ([FONT=Courier New]distribution.variants[/FONT], off by default) - client versions the merged pack does not cover get a pack of their own, picked through ViaVersion on the backend or by the proxy.
+[*][B]/pm lint[/B] - font codepoint collisions, missing models, textures and sounds, ignored file names and oversized textures, with an optional index of vanilla assets ([FONT=Courier New]validation.vanilla-assets[/FONT]) to check [FONT=Courier New]minecraft:[/FONT] references.
+[*][B]/pm preview <player>[/B] sends a candidate pack to one player before you confirm or cancel it; [B]/pm diff[/B] lists what changed against the previous pack.
+[*][B]Smaller packs and safer merges[/B] - optional JSON minifying, unused texture and sound pruning and uncompressed PNG/OGG storage ([FONT=Courier New]merge.optimization[/FONT]), plus size caps ([FONT=Courier New]merge.limits[/FONT]) that leave an oversized or unreadable pack out whole.
+[*][B]BetterModel, MythicCrucible and CraftEngine[/B] packs are merged automatically; CraftEngine sending its own pack is reported and fixed by [FONT=Courier New]/pm fixup craftengine[/FONT].
+[*][B]Remote packs[/B] - a SHA-256 pin per pack, and scheduled refresh ([FONT=Courier New]every 6h[/FONT] or a cron expression) that re-merges only when the bytes changed.
+[*][B]Discord webhook notifications[/B] ([FONT=Courier New]notifications.discord[/FONT], off by default) for rollbacks, upload failures, hosting problems and optionally every new pack.
+[*][B]Bedrock conversion v2[/B] - the whole item-definition tree and legacy CustomModelData overrides are converted, 3D models become Bedrock geometry where that keeps their look, and Bedrock players are detected through the Geyser API as well as Floodgate.
+[*][B]Update notices, /pm changelog, /pm language download <code> and /pm report[/B]; and when [FONT=Courier New]config.yml[/FONT] is broken, PackMerger runs on the last working copy ([FONT=Courier New]config.last-good.yml[/FONT]) and names the line to fix.
+[/LIST]
+
+[B]Fixed[/B]
+[LIST]
+[*][B]BungeeCord: no pack from the proxy, or a second pack prompt from the backend[/B], for 1.20.2+ clients. The proxy now waits until the player is in play on the backend. With [FONT=Courier New]proxy-notify[/FONT] the backend's pack replaces the proxy's instead of stacking, a relay lost when its carrier left is sent again, and a new URL for the same pack no longer re-offers it to online players.
+[*][B]Warnings and errors were logged as INFO[/B] with a coloured tag. They are WARN and ERROR lines now, with the stack trace in the same entry; running out of file-watch handles is a warning naming the settings to raise.
+[*][B]/pm apply @a[/B] failed on Paper and Folia with "Only one player is allowed", and [FONT=Courier New]/pm apply[/FONT] sent nothing while [FONT=Courier New]distribution.enabled[/FONT] was false.
+[*][B]Server stalls:[/B] [FONT=Courier New]/pm reload[/FONT], [FONT=Courier New]/pm verbose[/FONT], [FONT=Courier New]/pm priority[/FONT], [FONT=Courier New]/pm profile switch[/FONT] and [FONT=Courier New]/pm inspect export[/FONT] no longer do their work on the main thread, and the plugin no longer downloads the S3 libraries at startup unless S3 is used.
+[*][B]S3:[/B] presigned URLs are re-signed before they expire, retention no longer deletes other servers' packs in a shared bucket, and uploads are retried before the fallback is used.
+[*][B]Remote packs:[/B] [FONT=Courier New]on-reload[/FONT] packs are fetched at startup and [FONT=Courier New]on-startup[/FONT] packs no longer on every reload; downloads stream to disk under [FONT=Courier New]max-remote-download-mb[/FONT], and a stalled origin can no longer hang a reload.
+[*][B]Config mistakes are reported.[/B] A value of the wrong kind in [FONT=Courier New]config.yml[/FONT] was quietly replaced by the default; the console now names the key. The proxy [FONT=Courier New]config.properties[/FONT] reports bad values too.
+[*][B]Self-host under load:[/B] downloads wait for a free slot instead of getting 429 at once, and stalled or slow-header clients can no longer hold the server's threads.
+[*][B]Merging:[/B] [FONT=Courier New]sounds.json[/FONT] [FONT=Courier New]"replace": true[/FONT] is honoured, overlay entries sharing a directory are all kept, the generated [FONT=Courier New]pack.mcmeta[/FONT] uses the server's pack format, font glyph collisions name both packs, and zip entries with [FONT=Courier New]..[/FONT] are skipped.
+[*][B]Validation:[/B] [FONT=Courier New]pack-format-check: "warn"[/FONT] no longer raises an error after a server upgrade (which with rollback discarded every merge), and missing vanilla references no longer block [FONT=Courier New]fail-on-warnings[/FONT].
+[*][B]Geyser mappings:[/B] item definitions outside the [FONT=Courier New]minecraft[/FONT] namespace (Nexo and others) are mapped, and two textures whose names looked alike no longer share one.
+[*]Polymath streams the pack from disk and its secret accepts [FONT=Courier New]${ENV_VAR}[/FONT]; on Folia, pack broadcasts and hosting alerts run on each player's region; work finishing during shutdown no longer throws.
+[/LIST]
+
+Full guide: [URL='https://docs.pcx.sh/packmerger/']docs.pcx.sh/packmerger[/URL]
+Full changelog: [URL='https://github.com/pcxgg/packmerger/blob/master/CHANGELOG.md']CHANGELOG.md[/URL]
