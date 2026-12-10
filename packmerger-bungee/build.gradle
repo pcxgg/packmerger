@@ -22,6 +22,17 @@ dependencies {
         exclude group: 'com.mojang', module: 'brigadier'
     }
     implementation project(':packmerger-common')   // shaded into the proxy jar
+
+    testImplementation(libs.bungeecord.api) {
+        exclude group: 'com.mojang', module: 'brigadier'
+    }
+    testImplementation platform(libs.junit.bom)
+    testImplementation libs.junit.jupiter
+    testRuntimeOnly libs.junit.platform.launcher
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
 }
 
 processResources {

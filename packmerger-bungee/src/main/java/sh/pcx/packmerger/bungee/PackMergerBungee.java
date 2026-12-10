@@ -6,7 +6,7 @@ import net.md_5.bungee.api.connection.ProxiedPlayer;
 import net.md_5.bungee.api.connection.Server;
 import net.md_5.bungee.api.event.PlayerDisconnectEvent;
 import net.md_5.bungee.api.event.PluginMessageEvent;
-import net.md_5.bungee.api.event.ServerSwitchEvent;
+import net.md_5.bungee.api.event.ServerConnectedEvent;
 import net.md_5.bungee.api.plugin.Command;
 import net.md_5.bungee.api.plugin.Listener;
 import net.md_5.bungee.api.plugin.TabExecutor;
@@ -39,10 +39,10 @@ import java.util.concurrent.TimeUnit;
  */
 public final class PackMergerBungee extends Plugin implements Listener {
 
-    /** Delay before asking the backend to send the pack, so the player has finished joining it. */
-    private static final long OFFER_DELAY_MILLIS = 1000L;
-
     private volatile ProxyCoordinator coordinator;
+    private final BackendDelivery delivery = new BackendDelivery(
+            (task, delayMillis) -> getProxy().getScheduler().schedule(this, task, delayMillis, TimeUnit.MILLISECONDS),
+            this::deliver);
     private volatile boolean warnedNoSecret;
 
     @Override
@@ -85,22 +85,19 @@ public final class PackMergerBungee extends Plugin implements Listener {
         getProxy().unregisterChannel(PackMessaging.CHANNEL);
     }
 
-    /** Fires once the player is on a backend: on first connect and on every switch. */
+    /**
+     * Fires once a backend has the player in play: on first connect and on every switch. Not
+     * {@code ServerSwitchEvent}, which for 1.20.2+ clients fires before the backend's
+     * configuration phase, when a backend does not take our messages (see {@link BackendDelivery}).
+     */
     @EventHandler
-    public void onServerSwitch(ServerSwitchEvent event) {
-        ProxiedPlayer player = event.getPlayer();
-        Server server = player.getServer();
-        if (server == null) return;
-        String name = server.getInfo().getName();
-        getProxy().getScheduler().schedule(this, () -> {
-            Server current = player.getServer();
-            if (!player.isConnected() || current == null || !current.getInfo().getName().equals(name)) return;
-            deliver(player, current);
-        }, OFFER_DELAY_MILLIS, TimeUnit.MILLISECONDS);
+    public void onServerConnected(ServerConnectedEvent event) {
+        delivery.onServerConnected(event.getPlayer(), event.getServer());
     }
 
     @EventHandler
     public void onDisconnect(PlayerDisconnectEvent event) {
+        delivery.forget(event.getPlayer().getUniqueId());
         ProxyCoordinator c = coordinator;
         if (c != null) c.forget(event.getPlayer().getUniqueId());
     }
@@ -121,10 +118,7 @@ public final class PackMergerBungee extends Plugin implements Listener {
         if (result.changed()) {
             getLogger().info("PackMerger proxy: " + result.detail());
             if (c.settings().resendOnUpdate()) {
-                for (ProxiedPlayer player : getProxy().getPlayers()) {
-                    Server current = player.getServer();
-                    if (current != null) deliver(player, current);
-                }
+                for (ProxiedPlayer player : getProxy().getPlayers()) delivery.deliverNow(player);
             }
         }
     }
@@ -173,10 +167,7 @@ public final class PackMergerBungee extends Plugin implements Listener {
                         }
 
                         @Override public void reofferToOnlinePlayers() {
-                            for (ProxiedPlayer player : getProxy().getPlayers()) {
-                                Server current = player.getServer();
-                                if (current != null) deliver(player, current);
-                            }
+                            for (ProxiedPlayer player : getProxy().getPlayers()) delivery.deliverNow(player);
                         }
                     });
             for (String line : lines) sender.sendMessage(new TextComponent(line));
