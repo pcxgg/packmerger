@@ -6,3 +6,5 @@ node_modules/
 dist/
 # Whatever the environments write while they run: servers, worlds, logs
 generated/
+# The e2e runner's tarball, from repo.pcx.sh/private (prepareE2eRunner)
+.kit/

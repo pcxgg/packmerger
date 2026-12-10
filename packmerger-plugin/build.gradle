@@ -270,8 +270,8 @@ apply plugin: 'io.github.drownek.plugwright'
 // ------------------------------------------------------------------ end-to-end tests
 //
 // plugwright boots a real server with the shaded jar and drives it with mineflayer bots. Specs
-// live in src/test/e2e/tests; the runner is linked from a plugwright checkout next to this
-// repository (../plugwright, the pcxgg fork; see src/test/e2e/package.json). Reports go to
+// live in src/test/e2e/tests; the runner comes from repo.pcx.sh/private (or, with -Pe2eKit=local,
+// is linked to a plugwright checkout; see prepareE2eRunner below). Reports go to
 // build/reports/plugwright/ (each run keeps its own copy under runs/).
 //   ./gradlew :packmerger-plugin:plugwrightTest        Paper 26.3: the full suite (latest build)
 //   ./gradlew :packmerger-plugin:plugwrightTestFolia   Folia 26.3: the full suite
@@ -294,6 +294,113 @@ apply plugin: 'io.github.drownek.plugwright'
 //                                                      two backends each
 // (see the sections below).
 //
+// The e2e runner (@plugwright/runner) is the kit's npm package. package.json installs it from
+// src/test/e2e/.kit/plugwright-runner-<version>.tgz (git-ignored), whose sha512 package-lock.json
+// pins, and prepareE2eRunner puts it there before plugwright's `npm install`:
+//   -Pe2eKit (unset)  downloaded from repo.pcx.sh/private with the read token (settings.gradle),
+//                     only when missing or changed, and checked against e2eRunnerSha256.
+//   -Pe2eKit=local    node_modules/@plugwright/runner is a link to <checkout>/runner-package
+//                     (-Pe2eKitDir=<checkout>, default ../plugwright, built with its
+//                     `npm run build:packages`), so a change to the runner shows at once.
+// Switching between the two reinstalls node_modules (.kit/installed remembers which one it holds).
+def e2eRunnerSha256 = '8f33c8fba2530a04e3b016803aed655635f5e2f6cf3fd3bea379ba6c01e03cac'
+def prepareE2eRunner = tasks.register('prepareE2eRunner') {
+    group = 'verification'
+    description = 'Puts the plugwright e2e runner where src/test/e2e/package.json installs it from'
+    def kitMode = gradle.pcxKitMode
+    def workspace = file('src/test/e2e')
+    def version = libs.versions.plugwright.get()
+    def kitDir = file(findProperty('e2eKitDir') ?: "${rootDir}/../plugwright")
+    // Read when the task runs, never while the build is configured.
+    def token = providers.environmentVariable('PCX_REPO_TOKEN').orElse(providers.gradleProperty('pcxPassword'))
+    def user = providers.environmentVariable('PCX_REPO_USER').orElse(providers.gradleProperty('pcxUsername')).orElse('ci')
+    outputs.upToDateWhen { false }
+    doLast {
+        def kit = new File(workspace, '.kit')
+        kit.mkdirs()
+        def tarball = new File(kit, "plugwright-runner-${version}.tgz")
+        def nodeModules = new File(workspace, 'node_modules')
+        def installed = new File(kit, 'installed')
+        def sha256 = { File f ->
+            def digest = java.security.MessageDigest.getInstance('SHA-256')
+            f.withInputStream { input ->
+                byte[] buffer = new byte[65536]
+                int n
+                while ((n = input.read(buffer)) > 0) {
+                    digest.update(buffer, 0, n)
+                }
+            }
+            digest.digest().encodeHex().toString()
+        }
+        def run = { File dir, List<String> command ->
+            def process = new ProcessBuilder(command).directory(dir).inheritIO().start()
+            if (process.waitFor() != 0) {
+                throw new GradleException("${command.join(' ')} failed in ${dir} (exit ${process.exitValue()})")
+            }
+        }
+        String want
+        if (kitMode == 'local') {
+            def runner = new File(kitDir, 'runner-package').canonicalFile
+            if (!new File(runner, 'dist/cli.js').file) {
+                throw new GradleException("-Pe2eKit=local links the runner to ${runner}, which is not built: " +
+                    "run `npm run build:packages` in ${kitDir} (see its README), or set -Pe2eKitDir")
+            }
+            want = "local ${runner}"
+            def link = new File(nodeModules, '@plugwright/runner').toPath()
+            if (installed.file && installed.text == want && java.nio.file.Files.isSymbolicLink(link)) {
+                return
+            }
+            // The other dependencies install as usual: package.json needs a tarball to install
+            // from, so one is packed from the checkout (package-lock.json is left alone), and the
+            // runner is then replaced by the link.
+            nodeModules.deleteDir()
+            installed.delete()
+            run(runner, ['npm', 'pack', '--silent', '--pack-destination', kit.absolutePath])
+            run(workspace, ['npm', 'install', '--no-package-lock', '--no-audit', '--no-fund'])
+            new File(nodeModules, '@plugwright/runner').deleteDir()
+            java.nio.file.Files.createSymbolicLink(link, runner.toPath())
+            installed.text = want
+            logger.lifecycle("e2e runner: linked to ${runner}")
+            return
+        }
+        if (!tarball.file || sha256(tarball) != e2eRunnerSha256) {
+            if (!token.present) {
+                throw new GradleException('The e2e runner comes from repo.pcx.sh/private, which needs a read token: ' +
+                    'set PCX_REPO_TOKEN, or pcxPassword in ~/.gradle/gradle.properties (or use -Pe2eKit=local)')
+            }
+            def url = "https://repo.pcx.sh/private/io/github/drownek/plugwright/npm/plugwright-runner/${version}/plugwright-runner-${version}.tgz"
+            def basic = "${user.get()}:${token.get()}".getBytes('UTF-8').encodeBase64().toString()
+            def client = java.net.http.HttpClient.newBuilder()
+                .followRedirects(java.net.http.HttpClient.Redirect.NORMAL).build()
+            def request = java.net.http.HttpRequest.newBuilder(URI.create(url))
+                .header('Authorization', "Basic ${basic}").build()
+            def part = new File(kit, "${tarball.name}.part")
+            def response = client.send(request, java.net.http.HttpResponse.BodyHandlers.ofFile(part.toPath()))
+            if (response.statusCode() != 200) {
+                part.delete()
+                throw new GradleException("${url} answered ${response.statusCode()}")
+            }
+            def got = sha256(part)
+            if (got != e2eRunnerSha256) {
+                part.delete()
+                throw new GradleException("${url} has SHA-256 ${got}, not the pinned ${e2eRunnerSha256}")
+            }
+            java.nio.file.Files.move(part.toPath(), tarball.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            logger.lifecycle("e2e runner: ${tarball.name} from repo.pcx.sh/private (SHA-256 ${got})")
+        }
+        want = "repo ${e2eRunnerSha256}"
+        if (!installed.file || installed.text != want) {
+            // node_modules holds another runner (a link, or an older tarball): plugwright's
+            // `npm install` only runs when node_modules is missing.
+            nodeModules.deleteDir()
+            installed.text = want
+        }
+    }
+}
+tasks.named('plugwrightCompileTests') {
+    dependsOn prepareE2eRunner
+}
+
 // Ports. PackMerger has two blocks of twenty in the PCX port registry
 // (~/.claude/skills/pcx-plugin/references/environment.md): the servers' block, 25570-25589
 // (-Pe2eBlock=<base>; RCON is the game port + 10), and the HTTP block, 25520-25539

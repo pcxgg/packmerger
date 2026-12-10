@@ -4,11 +4,16 @@
     "build": "rimraf dist && tsc"
   },
   "dependencies": {
-    "@plugwright/runner": "file:../../../../../plugwright/runner-package"
+    "@plugwright/runner": "file:.kit/plugwright-runner-3.2.0-pcx.1.tgz"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
     "rimraf": "^6.1.4",
     "typescript": "^7.0.2"
+  },
+  "overrides": {
+    "minecraft-data": "github:pcxgg/minecraft-data#c058fb53243104afe7e200110625285fc7203c79",
+    "minecraft-protocol": "github:pcxgg/node-minecraft-protocol#5659674a54e5b5dc726d0ac1d6b8de7de723bdb7",
+    "prismarine-chunk": "github:pcxgg/prismarine-chunk#7382b4fef1c56290524665e7b9af58b7d1f34791"
   }
 }
