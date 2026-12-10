@@ -1,14 +1,96 @@
-// plugwright 3.2.0-pcx.1 (the pcxgg test kit that runs the e2e bots on Minecraft 26.3) is
-// not on the Gradle Plugin Portal: publish it with
-// `cd ../plugwright/gradle-plugin && ./gradlew publishToMavenLocal` (see README, E2E tests),
-// or build without it: -Pe2eKit=false (see the root build.gradle).
-pluginManagement {
-    repositories {
-        mavenLocal()
-        gradlePluginPortal()
-        mavenCentral()
+// Where every dependency comes from. One place for the whole build: the modules declare no
+// repositories of their own (FAIL_ON_PROJECT_REPOS), and the root build.gradle's buildscript block
+// uses the same closure for the plugwright Gradle plugin.
+//
+// The PCX test kit (plugwright 3.2.0-pcx.1: its Gradle plugin, io.github.drownek(.plugwright), and
+// MockBukkit for 26.3, org.mockbukkit.mockbukkit) is private, on repo.pcx.sh/private. Those groups
+// come only from there and nothing else comes from there (exclusiveContent), so a look-alike on a
+// public repository can never stand in for the kit. With a read token everything else comes
+// through repo.pcx.sh's caches of Maven Central (/central) and the Gradle Plugin Portal
+// (/gradle-plugins); PaperMC's and Spigot's repositories are not proxied.
+//
+// The token: the environment variable PCX_REPO_TOKEN, or pcxPassword in ~/.gradle/gradle.properties
+// (the user name, which is not checked: PCX_REPO_USER or pcxUsername). It is only ever handed to
+// Gradle as repository credentials, which Gradle does not log.
+//
+// -Pe2eKit chooses the kit:
+//   (unset)  from repo.pcx.sh with the token; the build stops with a clear message without one.
+//   local    the owner's live plugwright checkout (-Pe2eKitDir, default ../plugwright): the Gradle
+//            plugin and MockBukkit from mavenLocal (publishToMavenLocal in the checkouts), the e2e
+//            runner linked to <checkout>/runner-package. Third-party dependencies still use
+//            repo.pcx.sh's caches when a token is set.
+//   false    no kit (pull requests from forks, Dependabot): no e2e tasks; MockBukkit, which the
+//            unit tests need, from repo.pcx.sh with a token, else from mavenLocal (CI builds it
+//            from the public pcxgg/MockBukkit).
+// Without a token everything else comes from Maven Central and the Plugin Portal directly.
+def kitMode = providers.gradleProperty('e2eKit').getOrElse('true')
+if (!(kitMode in ['true', 'false', 'local'])) {
+    throw new GradleException("-Pe2eKit must be true, local or false, not '${kitMode}'")
+}
+def pcxUser = System.getenv('PCX_REPO_USER') ?: providers.gradleProperty('pcxUsername').getOrElse('ci')
+def pcxToken = System.getenv('PCX_REPO_TOKEN') ?: providers.gradleProperty('pcxPassword').getOrNull()
+if (kitMode == 'true' && !pcxToken) {
+    throw new GradleException('The PCX test kit comes from repo.pcx.sh/private, which needs a read token: set ' +
+        'PCX_REPO_TOKEN, or pcxPassword in ~/.gradle/gradle.properties. Without one, build with ' +
+        '-Pe2eKit=false (no e2e tasks; MockBukkit from mavenLocal) or -Pe2eKit=local (the live checkout).')
+}
+// Where the kit comes from: repo.pcx.sh/private, or mavenLocal (local; false without a token).
+def kitSource = kitMode != 'local' && pcxToken ? 'repo' : 'mavenLocal'
+def pluginGroups = ['io.github.drownek', 'io.github.drownek.plugwright']
+def libraryGroups = ['org.mockbukkit.mockbukkit']
+
+def pcxRepo = { RepositoryHandler repos, String repoName, String path ->
+    repos.maven {
+        name = repoName
+        url = "https://repo.pcx.sh/${path}"
+        credentials {
+            username = pcxUser
+            password = pcxToken
+        }
     }
 }
+def kitRepo = { RepositoryHandler repos, List<String> groups ->
+    repos.exclusiveContent {
+        forRepository {
+            kitSource == 'repo' ? pcxRepo(repos, 'pcxPrivate', 'private') : repos.mavenLocal()
+        }
+        filter {
+            groups.each { includeGroup it }
+        }
+    }
+}
+// plugins: the repositories for Gradle plugins (pluginManagement, the root buildscript block);
+// otherwise those for the modules' own dependencies.
+def pcxRepositories = { RepositoryHandler repos, boolean plugins ->
+    kitRepo(repos, plugins ? pluginGroups : libraryGroups)
+    if (pcxToken) {
+        if (plugins) {
+            pcxRepo(repos, 'pcxPlugins', 'gradle-plugins')
+        }
+        pcxRepo(repos, 'pcxCentral', 'central')
+    } else {
+        if (plugins) {
+            repos.gradlePluginPortal()
+        }
+        repos.mavenCentral()
+    }
+    if (!plugins) {
+        repos.maven { url = 'https://repo.papermc.io/repository/maven-public/' }
+        repos.maven {
+            url = 'https://hub.spigotmc.org/nexus/content/repositories/snapshots/'
+            content { includeGroup 'org.spigotmc' }
+        }
+    }
+}
+
+pluginManagement.repositories { pcxRepositories(delegate, true) }
+dependencyResolutionManagement {
+    repositoriesMode = RepositoriesMode.FAIL_ON_PROJECT_REPOS
+    repositories { pcxRepositories(delegate, false) }
+}
+// For the root build.gradle (its buildscript block) and :packmerger-plugin (the e2e runner).
+gradle.ext.pcxRepositories = pcxRepositories
+gradle.ext.pcxKitMode = kitMode
 
 rootProject.name = 'PackMerger'
 

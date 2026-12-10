@@ -12,10 +12,6 @@ java {
     }
 }
 
-repositories {
-    mavenCentral()
-}
-
 dependencies {
     compileOnly(libs.bungeecord.api) {
         // Only on libraries.minecraft.net and not needed to compile against the API.

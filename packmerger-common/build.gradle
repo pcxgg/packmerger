@@ -13,10 +13,6 @@ java {
     }
 }
 
-repositories {
-    mavenCentral()
-}
-
 dependencies {
     // The test kit's contracts are JUnit classes a test subclasses.
     testFixturesApi platform(libs.junit.bom)

@@ -15,19 +15,6 @@ java {
     }
 }
 
-repositories {
-    mavenCentral()
-    maven { url = 'https://repo.papermc.io/repository/maven-public/' }
-    maven {
-        url = 'https://hub.spigotmc.org/nexus/content/repositories/snapshots/'
-        content { includeGroup 'org.spigotmc' }
-    }
-    // MockBukkit 26.3 comes from the pcxgg fork, published to mavenLocal (see bootstrap-forks).
-    mavenLocal {
-        content { includeGroup 'org.mockbukkit.mockbukkit' }
-    }
-}
-
 // Two source sets make one jar:
 //   main   shared code, compiled against the Spigot API (and Adventure 4.20): the build
 //          fails if it uses a Paper-only API. This is the Spigot build-time guard.

@@ -9,27 +9,24 @@
 //
 // Dependency versions live in the shared catalog at gradle/libs.versions.toml,
 // which is available to every module.
-// The plugwright test kit (the Gradle plugin io.github.drownek.plugwright 3.2.0-pcx.1, built from
-// the private pcxgg/plugwright-kit and published to mavenLocal) drives the end-to-end suites of
+// The plugwright test kit (the Gradle plugin io.github.drownek.plugwright 3.2.0-pcx.1, from the
+// private repo.pcx.sh/private; see settings.gradle) drives the end-to-end suites of
 // :packmerger-plugin. It is put on the build classpath here, not in that module's plugins block,
 // so that a build without it can still compile, test and package everything: -Pe2eKit=false
-// leaves it out (CI does so when the kit's deploy key is not available, as in pull requests from
-// forks and Dependabot), and :packmerger-plugin then skips its e2e section.
+// leaves it out (CI does so when the read token is not available, as in pull requests from forks
+// and Dependabot), and :packmerger-plugin then skips its e2e section.
 buildscript {
     repositories {
-        mavenLocal {
-            content { includeGroupByRegex 'io\\.github\\.drownek.*' }
-        }
-        gradlePluginPortal()
+        gradle.pcxRepositories(delegate, true)
     }
     dependencies {
-        if ((findProperty('e2eKit') ?: 'true').toString() != 'false') {
+        if (gradle.pcxKitMode != 'false') {
             def plugwright = libs.plugins.plugwright.get()
             classpath "${plugwright.pluginId}:${plugwright.pluginId}.gradle.plugin:${plugwright.version}"
         }
     }
 }
-ext.e2eKit = (findProperty('e2eKit') ?: 'true').toString() != 'false'
+ext.e2eKit = gradle.pcxKitMode != 'false'
 
 allprojects {
     group = 'sh.pcx'

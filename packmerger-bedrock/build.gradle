@@ -10,10 +10,6 @@ java {
     }
 }
 
-repositories {
-    mavenCentral()
-}
-
 dependencies {
     // Gson is provided at runtime by paper-api (this module is shaded into the
     // :plugin jar, which runs inside Paper). Tests need it on the classpath.
