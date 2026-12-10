@@ -304,6 +304,31 @@ apply plugin: 'io.github.drownek.plugwright'
 //                     `npm run build:packages`), so a change to the runner shows at once.
 // Switching between the two reinstalls node_modules (.kit/installed remembers which one it holds).
 def e2eRunnerSha256 = '8f33c8fba2530a04e3b016803aed655635f5e2f6cf3fd3bea379ba6c01e03cac'
+// Deletes a folder WITHOUT following links: Groovy's File.deleteDir() walks into a linked
+// directory, and node_modules/@plugwright/runner may be a link to the owner's runner checkout.
+def deleteNoFollow = { File root ->
+    def start = root.toPath()
+    if (!java.nio.file.Files.exists(start, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+        return
+    }
+    java.nio.file.Files.walkFileTree(start, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+        @Override
+        java.nio.file.FileVisitResult visitFile(java.nio.file.Path file, java.nio.file.attribute.BasicFileAttributes attrs) {
+            java.nio.file.Files.delete(file)   // a link is visited as a file: only the link goes
+            java.nio.file.FileVisitResult.CONTINUE
+        }
+
+        @Override
+        java.nio.file.FileVisitResult postVisitDirectory(java.nio.file.Path dir, IOException e) {
+            if (e != null) {
+                throw e
+            }
+            java.nio.file.Files.delete(dir)
+            java.nio.file.FileVisitResult.CONTINUE
+        }
+    })
+}
+
 def prepareE2eRunner = tasks.register('prepareE2eRunner') {
     group = 'verification'
     description = 'Puts the plugwright e2e runner where src/test/e2e/package.json installs it from'
@@ -353,11 +378,11 @@ def prepareE2eRunner = tasks.register('prepareE2eRunner') {
             // The other dependencies install as usual: package.json needs a tarball to install
             // from, so one is packed from the checkout (package-lock.json is left alone), and the
             // runner is then replaced by the link.
-            nodeModules.deleteDir()
+            deleteNoFollow(nodeModules)
             installed.delete()
             run(runner, ['npm', 'pack', '--silent', '--pack-destination', kit.absolutePath])
             run(workspace, ['npm', 'install', '--no-package-lock', '--no-audit', '--no-fund'])
-            new File(nodeModules, '@plugwright/runner').deleteDir()
+            deleteNoFollow(new File(nodeModules, '@plugwright/runner'))
             java.nio.file.Files.createSymbolicLink(link, runner.toPath())
             installed.text = want
             logger.lifecycle("e2e runner: linked to ${runner}")
@@ -371,7 +396,7 @@ def prepareE2eRunner = tasks.register('prepareE2eRunner') {
             def url = "https://repo.pcx.sh/private/io/github/drownek/plugwright/npm/plugwright-runner/${version}/plugwright-runner-${version}.tgz"
             def basic = "${user.get()}:${token.get()}".getBytes('UTF-8').encodeBase64().toString()
             def client = java.net.http.HttpClient.newBuilder()
-                .followRedirects(java.net.http.HttpClient.Redirect.NORMAL).build()
+                .followRedirects(java.net.http.HttpClient.Redirect.NEVER).build()
             def request = java.net.http.HttpRequest.newBuilder(URI.create(url))
                 .header('Authorization', "Basic ${basic}").build()
             def part = new File(kit, "${tarball.name}.part")
@@ -392,7 +417,7 @@ def prepareE2eRunner = tasks.register('prepareE2eRunner') {
         if (!installed.file || installed.text != want) {
             // node_modules holds another runner (a link, or an older tarball): plugwright's
             // `npm install` only runs when node_modules is missing.
-            nodeModules.deleteDir()
+            deleteNoFollow(nodeModules)
             installed.text = want
         }
     }
