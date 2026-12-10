@@ -104,9 +104,19 @@ packmerger-plugin/build/libs/packmerger-plugin-<version>.jar
 Requires JDK 25 to compile (the bytecode targets Java 21; the unit tests run on the Paper 26.3 API).
 
 The plugin's unit tests run PackMerger on MockBukkit for Minecraft 26.3, from the
-[pcxgg fork](https://github.com/pcxgg/MockBukkit) (branch `minecraft/v26.3`, version `4.118.0-pcx.1`),
-which is not published either: check it out and run `./gradlew publishToMavenLocal` in it once, as
-`.github/actions/bootstrap-forks` does in CI.
+[pcxgg fork](https://github.com/pcxgg/MockBukkit) (branch `minecraft/v26.3`, version `4.118.0-pcx.1`).
+It and the plugwright test kit (below) come from `repo.pcx.sh/private`, which needs a read token: put
+`pcxPassword=<token>` in `~/.gradle/gradle.properties` (the owner's is in `~/.config/pcx/repo-read-token`) or
+export `PCX_REPO_TOKEN`. With the token every other dependency comes through repo.pcx.sh's caches of Maven Central
+and the Gradle Plugin Portal as well (PaperMC's and Spigot's repositories are used directly); without it the build
+stops and says so. `settings.gradle` declares every repository; the kit's groups (`io.github.drownek*`,
+`org.mockbukkit.mockbukkit`) come only from the kit's repository, and nothing else does.
+
+| `-Pe2eKit` | The kit from | Everything else from |
+|---|---|---|
+| (unset) | `repo.pcx.sh/private`, with the token | repo.pcx.sh's caches |
+| `local` | the live checkout: the Gradle plugin and MockBukkit from Maven local (`publishToMavenLocal` in `../plugwright/gradle-plugin` and the MockBukkit fork), the e2e runner linked to `../plugwright/runner-package` (`-Pe2eKitDir=<checkout>`) | repo.pcx.sh's caches with a token, else Maven Central and the Plugin Portal |
+| `false` | no kit: no e2e tasks; MockBukkit from `repo.pcx.sh/private` with a token, else from Maven local | repo.pcx.sh's caches with a token, else Maven Central and the Plugin Portal |
 
 ### End-to-end tests
 
@@ -121,19 +131,17 @@ other-pack-host check run. Neither is shipped.
 The published plugwright 3.0.0 bots stop at Minecraft 26.1, so the suites run on the
 [pcxgg fork of plugwright](https://github.com/pcxgg/plugwright) (branch `pcx/26.3`, version `3.2.0-pcx.1`, the
 PCX test kit), whose runner uses the pcxgg forks of mineflayer, minecraft-protocol and minecraft-data with 26.3
-(protocol 777) support. Neither half is published yet, so check the fork out next to this repository
-(`../plugwright`) and build it once:
-
-```bash
-cd ../plugwright
-scripts/with-local-forks.sh npm run install:packages && npm run build:packages   # runner (see its README)
-(cd gradle-plugin && ./gradlew publishToMavenLocal)                              # Gradle plugin -> ~/.m2
-```
-
-`settings.gradle` resolves the Gradle plugin from `mavenLocal()` first, and
-`packmerger-plugin/src/test/e2e/package.json` links the runner by path
-(`file:../../../../../plugwright/runner-package`). After changing the runner, delete
-`packmerger-plugin/src/test/e2e/node_modules` so the next run reinstalls it.
+(protocol 777) support. Both halves are on `repo.pcx.sh/private`: the Gradle plugin as a Maven artifact, the
+runner (`@plugwright/runner`) as an npm tarball. `packmerger-plugin/src/test/e2e/package.json` installs the runner
+from `.kit/plugwright-runner-3.2.0-pcx.1.tgz` (git-ignored; `package-lock.json` pins its sha512), which the
+`prepareE2eRunner` task downloads with the token before plugwright's `npm install`, checked against the SHA-256
+in `packmerger-plugin/build.gradle`. npm applies only the root project's `overrides`, so `package.json` repeats the
+runner's own (the pcxgg `minecraft-data`, `minecraft-protocol` and `prismarine-chunk` at the runner's pinned
+commits): without them prismarine-registry and friends get a `minecraft-data` from npm and every bot fails with
+"Do not have data for 26.3". With `-Pe2eKit=local` the task links
+`node_modules/@plugwright/runner` to the checkout's `runner-package` instead (built with
+`scripts/with-local-forks.sh npm run install:packages && npm run build:packages` there, see its README), so a
+change to the runner shows at once. Switching between the two reinstalls `node_modules`.
 
 Every environment runs the kit's **error watcher**: a line at ERROR, or a stack trace, that names PackMerger or a
 class in `sh.pcx.packmerger` fails the test that was running and names the step (a test that makes PackMerger log
@@ -163,22 +171,25 @@ offset as its server: the self-host pack servers 25520 (Paper) to 25529, and the
 (so several checkouts can run at once), and `-Pe2ePort`, `-Pe2eRconPort`, `-Pe2eHttpPort`, `-Pe2eFoliaPort`, ...
 move one server. `./gradlew check` fails when a port leaves its block (`verifyE2ePorts`).
 
-CI (`.github/workflows/ci.yml`) runs `./gradlew build` only, which does not touch the e2e suites. The build
-applies the plugwright test kit's Gradle plugin, which lives in the private `pcxgg/plugwright-kit`, so each job
-first runs `.github/actions/bootstrap-forks`: with the organisation's read-only deploy key
-(`PLUGWRIGHT_KIT_KEY`) it clones the kit at a pinned commit over SSH (host key pinned, key file removed at the
-end), publishes the Gradle plugin to Maven local (JDK 17 toolchain), and builds `pcxgg/MockBukkit` at the
-`mockbukkit-ref` the workflows pass (cached per commit; the private kit is never cached). Its `plugwright-ref`
-must name a kit commit whose version is the one `gradle/libs.versions.toml` asks for (3.2.0-pcx.1). Where the
-key is not available (pull requests from forks, Dependabot) the kit is skipped with a notice and the build runs
-with `-Pe2eKit=false`, which leaves the e2e tasks out and still runs every unit test and builds the jars; the
-same switch works locally without the kit. Running CI by hand with `without-test-kit` checked (`gh workflow run
-ci.yml --ref <branch> -f without-test-kit=true`) takes that path with the key present.
+CI (`.github/workflows/ci.yml`) runs `./gradlew build`, which does not start the e2e suites. With the
+repository's `PCX_REPO_TOKEN` secret (a read token named `ci-packmerger`: `private`, `central` and
+`gradle-plugins`, read only) the job builds with every dependency from repo.pcx.sh and then runs
+`:packmerger-plugin:plugwrightCompileTests`, which fetches the runner's tarball, installs it and compiles the specs.
+Gradle gets the token from the environment, as repository credentials only, and runs without `--info` or
+`--debug`; nothing is cloned over SSH and nothing of the kit is built from source. Where the secret is not
+available (pull requests from forks, Dependabot) the job notes it and builds with `-Pe2eKit=false` from Maven
+Central and the Plugin Portal, retried once after a 429 (`.github/scripts/retry_429.sh`), with MockBukkit built by
+`.github/actions/mockbukkit` from the public fork at the `ref` the workflows pass (cached per commit): every unit
+test runs and the jars are built, only the e2e tasks are left out. Running CI by hand with `without-test-kit`
+checked (`gh workflow run ci.yml --ref <branch> -f without-test-kit=true`) takes that path with the secret
+present.
 
-No cache a fork's pull request can restore holds the private kit: nothing caches the kit's checkout or its Maven
-local publication, and a job that has the kit restores the Gradle cache but never saves it (its `~/.gradle` holds
-the kit's plugin jar). `.github/scripts/check_caches.py` checks the workflows for both and runs first in CI; the
-job's last step lists, by path, what its caches save.
+No cache a fork's pull request can restore holds the private kit, and no job with the token can print it: a job
+with the token restores the Gradle cache but never saves it (its `~/.gradle` holds the kit), no cache holds
+`~/.gradle`, the kit's groups, `node_modules`, `.kit` or the npm cache, and such a job runs no `--info`, `--debug`
+or `set -x` and echoes no secret. `.github/scripts/check_caches.py` checks the workflows for all of it (its
+`--self-test` feeds it leaky workflows that it must refuse) and runs first in CI; the job's last step lists, by
+path, what its caches save.
 
 ## Releasing
 

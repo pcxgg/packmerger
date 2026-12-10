@@ -4,6 +4,11 @@ All notable changes to PackMerger are documented here. The format is loosely
 based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Changed
+- Build and CI: the PCX test kit (the plugwright Gradle plugin, MockBukkit 26.3 and the e2e runner's npm tarball) comes from repo.pcx.sh/private with a read token (`PCX_REPO_TOKEN`, or `pcxPassword` in `~/.gradle/gradle.properties`), and every other dependency through repo.pcx.sh's caches of Maven Central and the Gradle Plugin Portal. CI no longer clones or builds the kit over SSH (the `PLUGWRIGHT_KIT_KEY` deploy key is unused). Without the token (forks, Dependabot) the build runs with `-Pe2eKit=false` from Maven Central as before; `-Pe2eKit=local` uses the live plugwright checkout.
+
 ## [1.4.0] - 2026-12-09
 
 ### Added

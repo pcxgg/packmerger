@@ -40,7 +40,7 @@ covers, is in [TESTING.md](TESTING.md) and the README's "End-to-end tests".
 - [ ] **The PCX service.** On a test server with internet access: the start-up check is silent
       when there is nothing to say, `/pm changelog` lists the releases on api.pcx.sh, and with
       `service.enabled: false` nothing reaches the service.
-- [ ] **GitHub.** The CI workflow and the bootstrap-forks action are green on the release commit.
+- [ ] **GitHub.** The CI workflow is green on the release commit, with the read token and with `without-test-kit`.
 
 ## Publishing
 
